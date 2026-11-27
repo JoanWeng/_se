@@ -127,7 +127,7 @@ int main() {
         log.clear();
         stack.Clear();
         CHECK((log == std::vector<std::string>{"detach:L1", "detach:L3", "detach:O1"}));
-        CHECK(stack.Size() == 0);
+        CHECK(stack.Size() == 0u);
     }
 
     // Input: 沒有視窗時應安全回傳預設值。

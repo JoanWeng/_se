@@ -1,6 +1,6 @@
 # 作業03:C++ 遊戲引擎基礎架構
 
-規劃與設計筆記見 [`專案架構.md`](專案架構.md)。目前完成 **M2 事件與輸入**。
+規劃與設計筆記見 [`專案架構.md`](專案架構.md)。目前完成 **M4 2D 渲染(批次渲染與相機)**。
 
 ## 目前的完成項目
 
@@ -11,11 +11,18 @@
 | Core | `engine/include/engine/Log.h` + `src/core/Log.cpp` | 包裝 spdlog,ENGINE(核心)/APP(應用)雙 logger,Trace~Critical |
 | Core | `engine/include/engine/Assert.h` | `ENGINE_ASSERT(cond, msg)`,Debug 中斷,Release 編譯消失 |
 | Core | `engine/include/engine/Timer.h` | `steady_clock` 計時,`Tick()` 回傳 deltaTime |
-| Platform | `engine/include/engine/Window.h` + `src/platform/GlfwWindow.{h,cpp}` | Window 抽象 + GLFW 實作,註冊視窗/鍵盤/滑鼠 callback |
+| Platform | `engine/include/engine/Window.h` + `src/platform/GlfwWindow.{h,cpp}` | Window 抽象 + GLFW 實作,OpenGL 4.5 core context,註冊視窗/鍵盤/滑鼠 callback |
 | Platform | `engine/include/engine/Input.h` + `src/platform/Input.cpp` | `IsKeyDown`、`IsMouseButtonDown`、`MousePosition`(GLM `vec2`) |
+| Platform | `engine/include/engine/FileSystem.h` + `src/platform/FileSystem.cpp` | 文字/二進位讀檔、`assets/` 路徑解析 |
 | Event | `engine/include/engine/events/*.h` | `Event`、`EventDispatcher`、Window/Key/Mouse 事件、分類旗標與 `handled` |
 | Layer | `engine/include/engine/Layer.h`、`LayerStack.h` + `src/application/LayerStack.cpp` | Layer 生命週期、Layer/Overlay 排序、由上而下派發 |
 | Application | `engine/include/engine/Application.h` + `src/application/{Application,EntryPoint}.cpp` | 主迴圈(固定步長 1/60)、事件分發、`CreateApplication()` 入口 |
+| Renderer | `engine/include/engine/renderer/*.h` | `GraphicsContext`、`BufferLayout`、`VertexBuffer`/`IndexBuffer`/`VertexArray`、`Shader`、`Texture2D`、`RenderCommand` |
+| Renderer | `src/renderer/opengl/*` | OpenGL 4.5 後端;`GlLoader` 以 `glfwGetProcAddress` 載入函式 |
+| Renderer | `src/renderer/stb_image_impl.cpp` + `third_party/stb_image.h` | PNG/JPEG/BMP 解碼 |
+| Renderer2D | `engine/include/engine/renderer/Renderer2D.h` + `src/renderer/Renderer2D.cpp` | 批次渲染:單次 flush 最多 10,000 quad、16 個貼圖 slot;統計 draw call/quad/vertex |
+| Camera | `engine/include/engine/renderer/OrthographicCamera.h`、`CameraController.h` | 正交投影(位置/旋轉/縮放)、WASD 平移、Q/E 旋轉、滾輪縮放 |
+| Assets | `assets/shaders/quad.{vert,frag}`、`assets/shaders/quad-batch.{vert,frag}`、`assets/textures/checker.png` | M3 單張四邊形與 M4 批次著色器、棋盤貼圖 |
 
 第三方庫(spdlog / GLFW / GLM)以 CMake FetchContent 於 configure 時抓取。
 
@@ -37,14 +44,16 @@ source _toolchain/env.sh
 cd engine
 source ../_toolchain/env.sh
 
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug  \
-  -DENGINE_WITH_ASAN=OFF        # Debug 想開 AddressSanitizer 改 ON
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+  -DENGINE_WITH_ASAN=OFF \
   -DGLFW_BUILD_WAYLAND=OFF \
   -DCMAKE_INCLUDE_PATH="/absolute/path/to/_toolchain/root/usr/include;/absolute/path/to/_toolchain/root/usr/include/x86_64-linux-gnu" \
   -DCMAKE_LIBRARY_PATH="/absolute/path/to/_toolchain/root/usr/lib/x86_64-linux-gnu;/absolute/path/to/_toolchain/root/usr/lib/gcc/x86_64-linux-gnu/13"
 
 cmake --build build
 ```
+
+- Debug 想開 AddressSanitizer 時把 `-DENGINE_WITH_ASAN=OFF` 改成 `ON`。
 
 - output 在 `engine/build/bin/`(`Sandbox`、`EngineTests`、`libEngine.a`、`libglfw3.a`)。
 - configure 失敗常見原因:忘了先 `source ../_toolchain/env.sh`(找不到編譯器),或 `CMAKE_INCLUDE_PATH` 未指向 `_toolchain/root`(GLFW 找不到 X11)。
@@ -57,7 +66,7 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-`EngineTests` 驗證 EventDispatcher 的型別分派與 `handled`、LayerStack 的排序/攔截/Detach,以及無視窗時 Input 的安全預設值。
+`EngineTests` 驗證 EventDispatcher 的型別分派與 `handled`、LayerStack 的排序/攔截/Detach,以及無視窗時 Input 的安全預設值。`RendererTests` 驗證 `BufferLayout` 的 stride/offset 與資料型別大小,以及 `OrthographicCamera` 的投影、縮放與位置換算。
 
 ## 執行
 
@@ -67,7 +76,9 @@ ctest --test-dir build --output-on-failure
 ./build/bin/Sandbox
 ```
 
-- 標題 `Sandbox - M2`,1280x720。
+- 標題 `Sandbox - M4`,1280x720,OpenGL 4.5 core context。
+- 場景為 100×100(共 10,000)個 Sprite,使用 4 張程式產生的圖樣貼圖;整批以單一 draw call 繪製。
+- 操作:`WASD` 平移、`Q/E` 旋轉、滑鼠滾輪縮放;每秒 log 一次 quad 數、draw call、vertex 數與 fps。
 - 鍵盤、滑鼠按鍵、滾輪、視窗縮放都會印出事件 log;滑鼠移動為 Trace 等級。
 - `ESC` 或視窗右上角 X 關閉即結束(log 顯示 `Application run loop end` / `Engine shutdown`,exit 0)。
 - `EscapeWatchLayer` 用來驗證 `handled`:正常情況下不應看到 `Escape reached lower layer` 警告。
@@ -78,12 +89,14 @@ ctest --test-dir build --output-on-failure
 ENGINE_TEST_FRAMES=15 ./build/bin/Sandbox
 ```
 
-M2 驗收通過:EngineTests 全數通過;鍵鼠/視窗事件送達 Layer,`handled` 可攔截;Debug 與 Release 皆 exit 0、log 正常、視窗於 WSLg(X11)確實顯示。
+M4 驗收通過:10,000 個 Sprite 以 1 次 draw call 繪製(40,000 頂點),`WASD` 平移與滾輪縮放經截圖比對確認畫面正確;EngineTests/RendererTests 全數通過,Sandbox 自動關閉流程 exit 0。
+
+> 備註:本次環境的 WSL 9p/OneDrive I/O 使獨立 Debug configure 停滯,未完成 Debug 實測;Release 已完整驗證,Debug 建置指令相同。
 
 ## 目前已知限制(未來里程碑處理)
 
-- `NO_API`:尚未建立 GL context,`SwapBuffers()` 為 no-op(M3 引入 GraphicsContext 後生效)。
-- VSync 僅記錄旗標,`SetVSync` 尚未呼叫 `glfwSwapInterval`(需 context)。
+- 渲染後端目前只有 OpenGL 4.5 core;`GlLoader` 是內建的 glad 等價實作,尚未換成預生成的 glad。
+- M4 的批次以單一 shader、`sampler2D u_Textures[16]` 陣列完成;超過 16 張貼圖或 10,000 quad 會自動 flush(尚未做跨批次排序)。
 - 事件目前即時派發,尚未做每幀事件佇列;`Input` 只提供 polling,沒有 pressed/released 邊緣查詢。
 - 尚未實作文字輸入(char callback)。
 
@@ -101,14 +114,19 @@ M2 驗收通過:EngineTests 全數通過;鍵鼠/視窗事件送達 Layer,`handle
 └─ engine/              # 引擎專案
    ├─ CMakeLists.txt
    ├─ cmake/            # 編譯警告設定
+   ├─ assets/           # shaders/、textures/
+   ├─ third_party/      # stb_image.h
+   ├─ tools/            # 產生測試貼圖的腳本
    ├─ engine/           # Engine 靜態庫(include=公開標頭, src=實作)
    │  ├─ include/engine/
    │  │  ├─ events/     # Event、EventDispatcher、各類事件
-   │  │  └─ *.h         # Application、Layer、LayerStack、Input、Window...
+   │  │  ├─ renderer/   # GraphicsContext、Buffer、Shader、Texture、RenderCommand
+   │  │  └─ *.h         # Application、Layer、LayerStack、Input、Window、FileSystem
    │  └─ src/
    │     ├─ application/ # Application、LayerStack、EntryPoint
    │     ├─ core/        # Log
-   │     └─ platform/    # GlfwWindow、Input
+   │     ├─ platform/    # GlfwWindow、Input、FileSystem
+   │     └─ renderer/    # RenderCommand、opengl/(GlLoader、OpenGL*)
    ├─ sandbox/          # Sandbox 執行檔(定義 CreateApplication)
-   └─ tests/            # EngineTests
+   └─ tests/            # EngineTests、RendererTests
 ```

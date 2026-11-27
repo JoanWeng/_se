@@ -4,6 +4,10 @@
 #include <engine/Log.h>
 #include <engine/events/EventDispatcher.h>
 #include <engine/events/WindowEvent.h>
+#include <engine/renderer/GraphicsContext.h>
+#include <engine/renderer/RenderCommand.h>
+
+#include <utility>
 
 namespace engine {
 
@@ -16,6 +20,11 @@ Application::Application(const WindowDesc& desc) {
     m_Window = Window::Create(desc);
     m_Window->SetEventCallback([this](Event& event) { OnEvent(event); });
 
+    m_Context = GraphicsContext::Create(m_Window->NativeContextHandle());
+    m_Context->Init();
+    m_Window->SetVSync(desc.VSync);
+    RenderCommand::Init();
+
     m_Timer.Reset();
     ENGINE_CORE_INFO("Application initialized ({}x{})", m_Window->Width(), m_Window->Height());
 }
@@ -23,8 +32,9 @@ Application::Application(const WindowDesc& desc) {
 Application::~Application() {
     ENGINE_CORE_INFO("Application shutting down");
 
-    // 先讓 Layer 在視窗仍存在時 Detach。
+    // 先讓 Layer 在視窗與 GL context 仍存在時 Detach。
     m_LayerStack.Clear();
+    m_Context.reset();
     s_Instance = nullptr;
 }
 
@@ -54,6 +64,8 @@ void Application::Run() {
         }
 
         if (!m_Window->IsMinimized()) {
+            RenderCommand::SetViewport(0, 0, m_Window->Width(), m_Window->Height());
+
             const float alpha = accumulator / m_FixedStep;
             for (auto& layer : m_LayerStack) {
                 layer->OnRender(alpha);

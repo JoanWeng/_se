@@ -36,6 +36,9 @@ public:
 
     virtual void* NativeHandle() const = 0;
 
+    // 平台 context 物件(GLFWwindow*),供 GraphicsContext 初始化用。
+    virtual void* NativeContextHandle() const = 0;
+
     virtual void SetEventCallback(const EventCallback& callback) = 0;
 
     static Scope<Window> Create(const WindowDesc& desc = {});

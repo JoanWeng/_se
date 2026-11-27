@@ -7,6 +7,7 @@
 namespace engine {
 
 class WindowCloseEvent;
+class GraphicsContext;
 
 class Application {
 public:
@@ -33,6 +34,7 @@ private:
     bool OnWindowClose(WindowCloseEvent& event);
 
     Scope<Window> m_Window;
+    Scope<GraphicsContext> m_Context;
     LayerStack m_LayerStack;
     Timer m_Timer;
     bool m_Running = true;

@@ -10,6 +10,8 @@ namespace engine {
 
 class GlfwWindow : public Window {
 public:
+    using EventCallbackFn = Window::EventCallback;
+
     explicit GlfwWindow(const WindowDesc& desc);
     ~GlfwWindow() override;
 
@@ -26,6 +28,7 @@ public:
     bool IsVSync() const override { return m_Data.VSync; }
 
     void* NativeHandle() const override;
+    void* NativeContextHandle() const override { return m_Window; }
     void SetEventCallback(const EventCallback& callback) override { m_Data.CallbackFn = callback; }
 
 private:

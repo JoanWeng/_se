@@ -46,11 +46,16 @@ GlfwWindow::GlfwWindow(const WindowDesc& desc) {
         const bool glfwOk = static_cast<bool>(glfwInit());
         ENGINE_ASSERT(glfwOk, "Could not initialize GLFW!");
 
-        // M1: 未建立 GL context,先以 NO_API 開窗
-        glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
-
         s_GlfwInitialized = true;
     }
+
+    // M3: OpenGL 4.5 core context
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 5);
+    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+#ifdef __APPLE__
+    glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
+#endif
 
     m_Window = glfwCreateWindow(static_cast<int>(desc.Width),
                                 static_cast<int>(desc.Height),
@@ -88,9 +93,6 @@ void GlfwWindow::PollEvents() {
 }
 
 void GlfwWindow::SwapBuffers() {
-    if (glfwGetWindowAttrib(m_Window, GLFW_CLIENT_API) == GLFW_NO_API) {
-        return; // M3 之後建立 GL context 才有意義
-    }
     glfwSwapBuffers(m_Window);
 }
 
@@ -100,6 +102,12 @@ bool GlfwWindow::IsMinimized() const {
 
 void GlfwWindow::SetVSync(bool enabled) {
     m_Data.VSync = enabled;
+
+    // glfwSwapInterval 需要 current context,因此要在 GraphicsContext::Init 之後呼叫。
+    if (m_Window && glfwGetCurrentContext() == m_Window) {
+        glfwSwapInterval(enabled ? 1 : 0);
+    }
+
     ENGINE_CORE_TRACE("VSync: {}", enabled);
 }
 
@@ -108,6 +116,8 @@ void* GlfwWindow::NativeHandle() const {
     return glfwGetWin32Window(m_Window);
 #elif defined(__linux__)
     return reinterpret_cast<void*>(glfwGetX11Window(m_Window));
+#else
+    return nullptr;
 #endif
 }
 

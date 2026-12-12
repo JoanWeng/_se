@@ -11,10 +11,22 @@
 
 namespace engine {
 
-CameraController::CameraController(float aspectRatio, bool enableRotation)
-    : m_AspectRatio(aspectRatio),
-      m_RotationEnabled(enableRotation),
-      m_Camera(-aspectRatio, aspectRatio, -1.0f, 1.0f) {}
+CameraController::CameraController(OrthographicCamera& camera, float aspectRatio,
+                                   bool enableRotation)
+    : m_Camera(camera),
+      m_AspectRatio(aspectRatio),
+      m_RotationEnabled(enableRotation) {
+    // 沿用相機現況(場景載入後可保留平移/旋轉/縮放)。
+    m_Position = m_Camera.GetPosition();
+    m_Rotation = m_Camera.GetRotation();
+
+    const float zoomFromBounds = m_Camera.GetTop() > 0.0f ? m_Camera.GetTop() : 1.0f;
+    m_ZoomLevel = std::clamp(zoomFromBounds, 0.1f, 20.0f);
+
+    m_Camera.SetPosition(m_Position);
+    m_Camera.SetRotation(m_Rotation);
+    SetZoomLevel(m_ZoomLevel);
+}
 
 void CameraController::OnUpdate(float dt) {
     glm::vec3 direction{0.0f};

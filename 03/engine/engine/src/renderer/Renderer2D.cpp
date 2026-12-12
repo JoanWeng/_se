@@ -4,6 +4,7 @@
 #include <engine/renderer/RenderCommand.h>
 #include <engine/renderer/Shader.h>
 #include <engine/renderer/VertexArray.h>
+#include <engine/resource/ResourceManager.h>
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -31,7 +32,7 @@ struct Renderer2DData {
 
     Ref<VertexArray> QuadVertexArray;
     Ref<VertexBuffer> QuadVertexBuffer;
-    Ref<Shader> TextureShader;
+    Handle<Shader> TextureShader;
     Ref<Texture2D> WhiteTexture;
 
     std::vector<QuadVertex> Vertices;
@@ -54,6 +55,8 @@ Renderer2DData s_Data;
 } // namespace
 
 void Renderer2D::Init() {
+    ResourceManager::Init();
+
     s_Data.Vertices.resize(Renderer2DData::MaxVertices);
     s_Data.Base = s_Data.Vertices.data();
     s_Data.Ptr = s_Data.Base;
@@ -93,7 +96,7 @@ void Renderer2D::Init() {
         samplers[i] = static_cast<int>(i);
     }
 
-    s_Data.TextureShader = Shader::Create("shaders/quad-batch");
+    s_Data.TextureShader = ResourceManager::LoadShader("shaders/quad-batch");
     s_Data.TextureShader->Bind();
     s_Data.TextureShader->SetIntArray("u_Textures", samplers,
                                       Renderer2DData::MaxTextureSlots);
@@ -113,7 +116,8 @@ void Renderer2D::Init() {
 }
 
 void Renderer2D::Shutdown() {
-    s_Data.TextureShader.reset();
+    ResourceManager::ReleaseShader(s_Data.TextureShader);
+    s_Data.TextureShader = {};
     s_Data.WhiteTexture.reset();
     s_Data.QuadVertexBuffer.reset();
     s_Data.QuadVertexArray.reset();
@@ -169,7 +173,8 @@ void Renderer2D::FlushAndReset() {
 }
 
 void Renderer2D::DrawQuadInternal(const glm::mat4& transform, const glm::vec4& color,
-                                  const Ref<Texture2D>& texture, float tilingFactor) {
+                                  const Ref<Texture2D>& texture, float tilingFactor,
+                                  const glm::vec2& uv0, const glm::vec2& uv1) {
     if (s_Data.IndexCount >= Renderer2DData::MaxIndices) {
         FlushAndReset();
     }
@@ -197,7 +202,7 @@ void Renderer2D::DrawQuadInternal(const glm::mat4& transform, const glm::vec4& c
     for (int i = 0; i < 4; ++i) {
         s_Data.Ptr->Position = glm::vec3(transform * glm::vec4(s_Data.QuadPositions[i], 1.0f));
         s_Data.Ptr->Color = color;
-        s_Data.Ptr->TexCoord = s_Data.QuadTexCoords[i];
+        s_Data.Ptr->TexCoord = uv0 + (uv1 - uv0) * s_Data.QuadTexCoords[i];
         s_Data.Ptr->TexIndex = textureIndex;
         s_Data.Ptr->TilingFactor = tilingFactor;
         ++s_Data.Ptr;
@@ -255,6 +260,21 @@ void Renderer2D::DrawRotatedQuad(const glm::vec2& position, const glm::vec2& siz
         glm::rotate(glm::mat4(1.0f), rotation, glm::vec3(0.0f, 0.0f, 1.0f)) *
         glm::scale(glm::mat4(1.0f), glm::vec3(size, 1.0f));
     DrawQuadInternal(transform, tintColor, texture, tilingFactor);
+}
+
+void Renderer2D::DrawQuad(const glm::mat4& transform, const glm::vec4& color) {
+    DrawQuadInternal(transform, color, nullptr, 1.0f);
+}
+
+void Renderer2D::DrawQuad(const glm::mat4& transform, const Ref<Texture2D>& texture,
+                          float tilingFactor, const glm::vec4& tintColor) {
+    DrawQuadInternal(transform, tintColor, texture, tilingFactor);
+}
+
+void Renderer2D::DrawQuad(const glm::mat4& transform, const Ref<Texture2D>& texture,
+                          const glm::vec2& uv0, const glm::vec2& uv1,
+                          const glm::vec4& tintColor) {
+    DrawQuadInternal(transform, tintColor, texture, 1.0f, uv0, uv1);
 }
 
 Renderer2D::Statistics& Renderer2D::GetStats() {

@@ -39,8 +39,7 @@ std::string FileSystem::ReadTextFile(const std::string& path) {
     return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
 }
 
-std::vector<u8> FileSystem::ReadBinaryFile(const std::string& path) {
-    const std::string resolved = ResolveAssetPath(path);
+std::vector<u8> FileSystem::ReadBinaryFile(const std::string& path) {    const std::string resolved = ResolveAssetPath(path);
     std::ifstream file(resolved, std::ios::in | std::ios::binary | std::ios::ate);
     if (!file) {
         ENGINE_CORE_ERROR("Failed to open file '{}'", path);
@@ -61,6 +60,22 @@ std::vector<u8> FileSystem::ReadBinaryFile(const std::string& path) {
     }
 
     return buffer;
+}
+
+bool FileSystem::WriteTextFile(const std::string& path, const std::string& contents) {
+    std::ofstream file(path, std::ios::out | std::ios::binary | std::ios::trunc);
+    if (!file) {
+        ENGINE_CORE_ERROR("Failed to write file '{}'", path);
+        return false;
+    }
+
+    file.write(contents.data(), static_cast<std::streamsize>(contents.size()));
+    if (!file) {
+        ENGINE_CORE_ERROR("Failed while writing file '{}'", path);
+        return false;
+    }
+
+    return true;
 }
 
 } // namespace engine

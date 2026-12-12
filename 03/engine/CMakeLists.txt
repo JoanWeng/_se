@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(engine-base CXX)
+project(engine-base LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

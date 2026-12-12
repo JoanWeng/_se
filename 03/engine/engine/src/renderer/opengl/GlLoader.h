@@ -63,7 +63,17 @@ bool Load(LoadProc proc);
     X(PFNGLGENERATEMIPMAPPROC, glGenerateMipmap)        \
     X(PFNGLDELETETEXTURESPROC, glDeleteTextures)        \
     X(PFNGLACTIVETEXTUREPROC, glActiveTexture)          \
-    X(PFNGLPIXELSTOREIPROC, glPixelStorei)
+    X(PFNGLPIXELSTOREIPROC, glPixelStorei)              \
+    X(PFNGLGENFRAMEBUFFERSPROC, glGenFramebuffers)      \
+    X(PFNGLBINDFRAMEBUFFERPROC, glBindFramebuffer)      \
+    X(PFNGLFRAMEBUFFERTEXTURE2DPROC, glFramebufferTexture2D) \
+    X(PFNGLCHECKFRAMEBUFFERSTATUSPROC, glCheckFramebufferStatus) \
+    X(PFNGLDELETEFRAMEBUFFERSPROC, glDeleteFramebuffers) \
+    X(PFNGLGENRENDERBUFFERSPROC, glGenRenderbuffers)    \
+    X(PFNGLBINDRENDERBUFFERPROC, glBindRenderbuffer)    \
+    X(PFNGLRENDERBUFFERSTORAGEPROC, glRenderbufferStorage) \
+    X(PFNGLFRAMEBUFFERRENDERBUFFERPROC, glFramebufferRenderbuffer) \
+    X(PFNGLDELETERENDERBUFFERSPROC, glDeleteRenderbuffers)
 
 #define ENGINE_DECLARE_GL_PROC(type, name) extern type engine_##name;
 ENGINE_GL_FUNCTIONS(ENGINE_DECLARE_GL_PROC)
@@ -120,3 +130,13 @@ ENGINE_GL_FUNCTIONS(ENGINE_DECLARE_GL_PROC)
 #define glDeleteTextures engine_glDeleteTextures
 #define glActiveTexture engine_glActiveTexture
 #define glPixelStorei engine_glPixelStorei
+#define glGenFramebuffers engine_glGenFramebuffers
+#define glBindFramebuffer engine_glBindFramebuffer
+#define glFramebufferTexture2D engine_glFramebufferTexture2D
+#define glCheckFramebufferStatus engine_glCheckFramebufferStatus
+#define glDeleteFramebuffers engine_glDeleteFramebuffers
+#define glGenRenderbuffers engine_glGenRenderbuffers
+#define glBindRenderbuffer engine_glBindRenderbuffer
+#define glRenderbufferStorage engine_glRenderbufferStorage
+#define glFramebufferRenderbuffer engine_glFramebufferRenderbuffer
+#define glDeleteRenderbuffers engine_glDeleteRenderbuffers

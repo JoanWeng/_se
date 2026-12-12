@@ -8,6 +8,7 @@ namespace engine {
 
 class WindowCloseEvent;
 class GraphicsContext;
+class ImGuiLayer;
 
 class Application {
 public:
@@ -23,6 +24,9 @@ public:
     void PushLayer(Scope<Layer> layer);
     void PushOverlay(Scope<Layer> overlay);
 
+    // 建立 ImGui overlay;之後每個 Layer 的 OnImGuiRender 會在渲染尾端被呼叫。
+    void EnableImGui();
+
     Window& GetWindow() { return *m_Window; }
     const Window& GetWindow() const { return *m_Window; }
 
@@ -35,6 +39,7 @@ private:
 
     Scope<Window> m_Window;
     Scope<GraphicsContext> m_Context;
+    ImGuiLayer* m_ImGuiLayer = nullptr;
     LayerStack m_LayerStack;
     Timer m_Timer;
     bool m_Running = true;

@@ -18,6 +18,9 @@ public:
     virtual void OnFixedUpdate(float fixedDt) { (void)fixedDt; }
     virtual void OnRender(float alpha) { (void)alpha; }
 
+    // ImGui 每幀在 OnRender 之後呼叫;只有在 Application::EnableImGui() 後才有作用。
+    virtual void OnImGuiRender() {}
+
     // 呼叫 event.SetHandled() 可阻止後續(下層)Layer 收到同一個事件。
     virtual void OnEvent(Event& event) { (void)event; }
 

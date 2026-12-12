@@ -46,12 +46,25 @@ public:
                                 const Ref<Texture2D>& texture, float tilingFactor = 1.0f,
                                 const glm::vec4& tintColor = glm::vec4(1.0f));
 
+    // 直接使用 4x4 轉換矩陣(Scene 的 Transform 使用)。
+    static void DrawQuad(const glm::mat4& transform, const glm::vec4& color);
+    static void DrawQuad(const glm::mat4& transform, const Ref<Texture2D>& texture,
+                         float tilingFactor = 1.0f,
+                         const glm::vec4& tintColor = glm::vec4(1.0f));
+
+    // 指定 atlas UV 範圍的貼圖四邊形(字型使用)。
+    static void DrawQuad(const glm::mat4& transform, const Ref<Texture2D>& texture,
+                         const glm::vec2& uv0, const glm::vec2& uv1,
+                         const glm::vec4& tintColor = glm::vec4(1.0f));
+
     static Statistics& GetStats();
     static void ResetStats();
 
 private:
     static void DrawQuadInternal(const glm::mat4& transform, const glm::vec4& color,
-                                 const Ref<Texture2D>& texture, float tilingFactor);
+                                 const Ref<Texture2D>& texture, float tilingFactor,
+                                 const glm::vec2& uv0 = glm::vec2(0.0f),
+                                 const glm::vec2& uv1 = glm::vec2(1.0f));
     static void StartBatch();
     static void FlushAndReset();
 };

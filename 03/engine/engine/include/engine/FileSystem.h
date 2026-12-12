@@ -15,6 +15,9 @@ public:
     // 讀檔失敗時回傳空字串並記錄錯誤。
     static std::string ReadTextFile(const std::string& path);
     static std::vector<u8> ReadBinaryFile(const std::string& path);
+
+    // 直接寫入指定路徑(不做 assets 路徑解析)。
+    static bool WriteTextFile(const std::string& path, const std::string& contents);
 };
 
 } // namespace engine

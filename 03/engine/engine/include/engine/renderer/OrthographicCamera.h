@@ -7,6 +7,7 @@ namespace engine {
 
 class OrthographicCamera {
 public:
+    OrthographicCamera() { SetProjection(-1.0f, 1.0f, -1.0f, 1.0f); }
     OrthographicCamera(float left, float right, float bottom, float top) {
         SetProjection(left, right, bottom, top);
     }
@@ -22,6 +23,11 @@ public:
     const glm::vec3& GetPosition() const { return m_Position; }
     float GetRotation() const { return m_Rotation; }
     float GetZoom() const { return m_Zoom; }
+
+    float GetLeft() const { return m_Left; }
+    float GetRight() const { return m_Right; }
+    float GetBottom() const { return m_Bottom; }
+    float GetTop() const { return m_Top; }
 
     void SetPosition(const glm::vec3& position) {
         m_Position = position;

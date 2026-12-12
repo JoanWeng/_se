@@ -4,6 +4,7 @@
 #include <engine/Log.h>
 #include <engine/events/EventDispatcher.h>
 #include <engine/events/WindowEvent.h>
+#include <engine/imgui/ImGuiLayer.h>
 #include <engine/renderer/GraphicsContext.h>
 #include <engine/renderer/RenderCommand.h>
 
@@ -34,6 +35,7 @@ Application::~Application() {
 
     // 先讓 Layer 在視窗與 GL context 仍存在時 Detach。
     m_LayerStack.Clear();
+    m_ImGuiLayer = nullptr;
     m_Context.reset();
     s_Instance = nullptr;
 }
@@ -70,6 +72,15 @@ void Application::Run() {
             for (auto& layer : m_LayerStack) {
                 layer->OnRender(alpha);
             }
+
+            if (m_ImGuiLayer) {
+                m_ImGuiLayer->Begin();
+                for (auto& layer : m_LayerStack) {
+                    layer->OnImGuiRender();
+                }
+                m_ImGuiLayer->End();
+            }
+
             m_Window->SwapBuffers();
         }
     }
@@ -90,6 +101,14 @@ void Application::PushLayer(Scope<Layer> layer) {
 
 void Application::PushOverlay(Scope<Layer> overlay) {
     m_LayerStack.PushOverlay(std::move(overlay));
+}
+
+void Application::EnableImGui() {
+    ENGINE_ASSERT(m_ImGuiLayer == nullptr, "ImGui is already enabled");
+
+    auto layer = MakeScope<ImGuiLayer>();
+    m_ImGuiLayer = layer.get();
+    PushOverlay(std::move(layer));
 }
 
 void Application::OnEvent(Event& event) {

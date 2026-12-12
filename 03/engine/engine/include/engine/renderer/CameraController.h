@@ -8,9 +8,10 @@ class Event;
 class MouseScrolledEvent;
 class WindowResizeEvent;
 
+// 操作外部擁有的相機(通常來自 CameraComponent),本身不持有相機。
 class CameraController {
 public:
-    explicit CameraController(float aspectRatio, bool enableRotation = false);
+    CameraController(OrthographicCamera& camera, float aspectRatio, bool enableRotation = false);
 
     void OnUpdate(float dt);
     void OnEvent(Event& event);
@@ -28,11 +29,11 @@ private:
     bool OnMouseScrolled(MouseScrolledEvent& event);
     bool OnWindowResized(WindowResizeEvent& event);
 
+    OrthographicCamera& m_Camera;
     float m_AspectRatio;
     float m_ZoomLevel = 1.0f;
     bool m_RotationEnabled = false;
 
-    OrthographicCamera m_Camera;
     glm::vec3 m_Position{0.0f};
     float m_Rotation = 0.0f;
 

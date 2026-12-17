@@ -14,6 +14,7 @@ public:
 
     void Bind(u32 slot = 0) const override;
     void SetData(const void* data) override;
+    u32 GetRendererID() const override { return m_RendererID; }
 
 private:
     u32 m_RendererID = 0;

@@ -1,6 +1,6 @@
 # 作業03:C++ 遊戲引擎基礎架構
 
-規劃與設計筆記見 [`專案架構.md`](專案架構.md)。目前完成 **M15 3D 模型與材質**。
+規劃與設計筆記見 [`專案架構.md`](專案架構.md)。目前完成 **M25 遊戲性延伸**(2D-only,已清除 3D 模組)。
 
 ## 目前的完成項目
 
@@ -21,21 +21,19 @@
 | Renderer | `src/renderer/opengl/*` | OpenGL 4.5 後端;`GlLoader` 以 `glfwGetProcAddress` 載入函式 |
 | Renderer | `src/renderer/stb_image_impl.cpp` + `third_party/stb_image.h` | PNG/JPEG/BMP 解碼 |
 | Renderer2D | `engine/include/engine/renderer/Renderer2D.h` + `src/renderer/Renderer2D.cpp` | 批次渲染:單次 flush 最多 10,000 quad、16 個貼圖 slot;統計 draw call/quad/vertex |
-| Camera | `engine/include/engine/renderer/OrthographicCamera.h`、`CameraController.h` | 正交投影(位置/旋轉/縮放)、WASD 平移、Q/E 旋轉、滾輪縮放 |
-| Scene | `engine/include/engine/scene/Scene.h`、`Entity.h`、`Components.h` | EnTT registry;`CreateEntity`/`DestroyEntity`;Tag、ID、Transform、SpriteRenderer、CameraComponent |
-| Systems | `engine/include/engine/scene/systems/*.h` | `TransformSystem`(計算矩陣)、`SpriteRenderSystem`(依 z 排序繪製)、`CameraSystem`(取得主相機)、`PhysicsSystem`(Box2D 模擬) |
+| Camera | `engine/include/engine/renderer/OrthographicCamera.h`、`CameraController.h` | 正交投影(位置/旋轉/縮放)、Q/E 旋轉、滾輪縮放、中鍵拖曳平移 |
+| Scene | `engine/include/engine/scene/Scene.h`、`Entity.h`、`Components.h` | EnTT registry;`CreateEntity`/`DestroyEntity`;Tag、ID、Transform、SpriteRenderer、CameraComponent、Rigidbody2D、BoxCollider2D、ScriptComponent、Parent(階層) |
+| Systems | `engine/include/engine/scene/systems/*.h` | `TransformSystem`(計算含父子階層的世界矩陣)、`SpriteRenderSystem`(依 z 排序繪製)、`CameraSystem`、`PhysicsSystem`、`ScriptSystem` |
 | Resource | `engine/include/engine/resource/*.h` + `src/resource/ResourceManager.cpp` | `Handle<T>`、`ResourceCache<T>`(key 去重、load/hit 統計);`ResourceManager` 管理貼圖與著色器 |
-| Serialization | `engine/include/engine/scene/SceneSerializer.h` + `src/scene/SceneSerializer.cpp` | JSON 存讀 Tag/ID/Transform/Sprite(貼圖路徑)/Camera;`FileSystem::WriteTextFile` |
+| Serialization | `engine/include/engine/scene/SceneSerializer.h` + `src/scene/SceneSerializer.cpp` | JSON 存讀 Tag/ID/Transform/Parent/Sprite/Camera/物理/腳本元件;`FileSystem::WriteTextFile` |
 | Core | `engine/include/engine/UUID.h` + `src/core/UUID.cpp` | Entity 用的 64-bit 隨機 ID,支援字串轉換 |
 | UI | `engine/include/engine/imgui/ImGuiLayer.h` + `src/imgui/ImGuiLayer.cpp` | ImGui overlay、GLFW/OpenGL3 backends、`OnImGuiRender` 呼叫與事件擷取 |
-| Editor | `engine/include/engine/editor/SceneHierarchyPanel.h` + `src/editor/SceneHierarchyPanel.cpp` | Hierarchy 列表/過濾、Inspector 元件編輯、刪除 Entity |
+| Editor | `engine/include/engine/editor/*.h` + `src/editor/*.cpp` | 選單列/工具列、Play/Pause/Stop、Hierarchy/Inspector、Assets、Console 面板、Gizmo、Undo/Redo 歷史、多場景管理、Prefab、Sprite 動畫、Tilemap、遊戲音訊、物理除錯繪製,可獨立執行的 Runtime 遊戲匯出,以及 Lua 輸入/音效/動畫 API |
 | Scripting | `engine/include/engine/scene/systems/ScriptSystem.h` + `src/scene/systems/ScriptSystem.cpp` | Lua 5.4 行為腳本、`OnCreate`/`OnUpdate`、Transform API |
 | Text | `engine/include/engine/renderer/Font.h`、`TextRenderer.h` + `src/renderer/Font.cpp`、`TextRenderer.cpp` | stb_truetype 字型 atlas、世界座標文字繪製 |
-| 3D | `engine/include/engine/renderer/PerspectiveCamera.h`、`Mesh.h`、`Renderer3D.h` + `src/renderer/Renderer3D.cpp`、`src/renderer/opengl/OpenGLMesh.cpp` | 透視相機、網格、方向光、albedo 貼圖 |
-| Model | `engine/include/engine/renderer/ModelLoader.h` + `src/renderer/ModelLoader.cpp` | OBJ 解析、三角化、負索引、缺法線補齊 |
 | Audio | `engine/include/engine/audio/AudioEngine.h` + `src/audio/AudioEngine.cpp` | miniaudio 播放、`SoundHandle`、主音量、loop、active sound 管理 |
 | Physics | `engine/include/engine/scene/systems/PhysicsSystem.h` + `src/scene/systems/PhysicsSystem.cpp` | Box2D world、Rigidbody2D/BoxCollider2D、固定步長模擬與 Transform 同步 |
-| Assets | `assets/shaders/quad.{vert,frag}`、`assets/shaders/quad-batch.{vert,frag}`、`assets/textures/checker.png`、`assets/sounds/click.wav` | 四邊形/批次著色器、棋盤貼圖、UI 音效 |
+| Assets | `assets/shaders/quad.{vert,frag}`、`assets/shaders/quad-batch.{vert,frag}`、`assets/textures/`、`assets/sounds/click.wav`、`assets/fonts/`、`assets/scripts/` | 四邊形/批次著色器、棋盤貼圖、UI 音效 |
 
 第三方庫(spdlog / GLFW / GLM / EnTT / nlohmann_json / ImGui / miniaudio / Box2D / Lua 5.4)以 CMake FetchContent 於 configure 時抓取;stb_image、stb_truetype 為 `third_party/` 單檔程式庫。
 
@@ -79,7 +77,7 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-`EngineTests` 驗證 EventDispatcher 的型別分派與 `handled`、LayerStack 的排序/攔截/Detach,以及無視窗時 Input 的安全預設值。`RendererTests` 驗證 `BufferLayout` 的 stride/offset 與資料型別大小,以及 `OrthographicCamera`、`PerspectiveCamera` 的投影、縮放、fov/aspect 與位置換算。`SceneTests` 驗證 Entity 元件的增刪查、`TransformSystem` 的矩陣組合、`CameraSystem` 的主相機選擇與 UUID 格式。`ResourceTests` 驗證同 key 去重、load/hit 統計、Release 後所有 Handle 失效與重新載入。`SceneSerializerTests` 驗證 JSON round-trip(UUID、Transform、Sprite、Camera、Rigidbody2D/BoxCollider2D、Script)與錯誤檔案的處理。`ModelTests` 驗證 OBJ 三角化、UV、負索引、缺法線與缺檔處理。`PhysicsTests` 驗證靜態地面、動態剛體落下與 world 初始化/釋放。`ScriptTests` 驗證 Lua 腳本載入、OnUpdate 修改 Transform、刪除 Entity 後釋放腳本。
+`EngineTests` 驗證 EventDispatcher 的型別分派與 `handled`、LayerStack 的排序/攔截/Detach,以及無視窗時 Input 的安全預設值。`RendererTests` 驗證 `BufferLayout` 的 stride/offset 與資料型別大小,以及 `OrthographicCamera` 的投影、縮放與位置換算。`SceneTests` 驗證 Entity 元件的增刪查、`TransformSystem` 的矩陣組合、`CameraSystem` 的主相機選擇與 UUID 格式。`ResourceTests` 驗證同 key 去重、load/hit 統計、Release 後所有 Handle 失效與重新載入。`SceneSerializerTests` 驗證 JSON round-trip(UUID、Transform、Sprite、Camera、Rigidbody2D/BoxCollider2D、Script)與錯誤檔案的處理。`PhysicsTests` 驗證靜態地面、動態剛體落下與 world 初始化/釋放。`ScriptTests` 驗證 Lua 腳本載入、OnUpdate 修改 Transform、刪除 Entity 後釋放腳本。`GizmoTests` 驗證 Snap、Gizmo 命中測試、移動/旋轉/縮放拖曳(含父矩陣換算)與相機平移。`EditorHistoryTests` 驗證 Undo/Redo 堆疊上限、分支清除與場景快照字串序列化。`PrefabTests` 驗證 Prefab 儲存、實例化 UUID 隔離、元件/階層複製、更新重載與快照 round-trip。`AnimationTilemapTests` 驗證 frame UV、動畫播放/循環/暫停、場景序列化與 tile 碰撞。`AudioRuntimeTests` 驗證音訊元件序列化與物理除錯形狀輸出。`ExportTests` 驗證命令列解析、資產收集與匯出流程。`ScriptApiTests` 驗證 Lua 輸入 API、PlaySound/PlayAnimation 與按鍵名稱對應。
 
 ## 執行
 
@@ -89,16 +87,31 @@ ctest --test-dir build --output-on-failure
 ./build/bin/Sandbox
 ```
 
-- 標題 `Sandbox - M11`,1280x720,OpenGL 4.5 core context。
-- 場景先渲染到 1280x720 的離屏 Framebuffer,再由 ImGui **Scene Viewport** 顯示;視窗縮放時 Framebuffer 同步重建。
+- 標題 `Sandbox - M25`,1280x720,OpenGL 4.5 core context。
+- 場景先渲染到 1280x720 的離屏 Framebuffer,再由 ImGui **Scene Viewport** 顯示;Scene Viewport 固定在左上(不可拖動/縮放),視窗縮放時 Framebuffer 同步重建。
 - **Debug** 面板顯示 Entity/Quad/Draw call/Vertex/FPS、貼圖與 shader 的 load/hit 統計、Framebuffer 尺寸、相機位置、音訊狀態與主音量,並提供 Save/Load、Play Click 按鈕與 VSync 開關。
-- **Hierarchy** 列出場景實體(可過濾、可隱藏 10,000 個背景 Sprite);**Inspector** 編輯選取實體的 Tag、Transform、Sprite、Camera、Rigidbody2D、BoxCollider2D,並可刪除實體。
+- **選單列/工具列**:File(New/Open/Recent/Save/Save As/Reload/Exit)、Edit(Undo/Redo/Delete Entity)、Play(Play/Pause/Stop)、View(面板開關)、Help;工具列提供快速新增 Empty/Sprite/Camera、Gizmo 模式、Grid/Snap 與目前場景名稱/未存星號/EDIT/PLAY/PAUSED 狀態。
+- **Undo/Redo**:`Ctrl+Z` 復原、`Ctrl+Y` 或 `Ctrl+Shift+Z` 重做;涵蓋新增/刪除 Entity、改父節點、Add/Remove Component、Inspector 屬性修改與 Gizmo 拖曳。Play 中停用。
+- **場景管理**:Open Scene 對話框列出可開啟的 JSON、Save Scene As 可指定 `scenes/` 下新檔、Recent Scenes 記錄最近 8 個、場景未儲存時標題列顯示 `*`。
+- **Editor / Runtime 拆分**:新增 `runtime/main.cpp` 獨立執行檔 `Runtime`,不啟用 ImGui/編輯器,直接載入指定場景並執行物理、Lua、動畫、音訊與 2D 繪製。支援命令列:`--scene <path>`、`--frames N`、`--title <text>`、`--width/--height`;Runtime 內 `Esc` 離開、`Space`/`P` 暫停。Sandbox 也接受 `--scene`、`--frames`、`--export <dir>`、`--title`。
+- **遊戲匯出**:File > Export Game... 可把目前場景序列化為 `scene.json`,連同 `Runtime` 執行檔、`assets/` 與 `export-info.json` 輸出到指定資料夾;之後直接執行 `<資料夾>/Runtime --scene scene.json`(或置於資料夾內直接 `./Runtime`)即可不開編輯器執行遊戲。
+- **Lua 遊戲性 API**:`Input.IsKeyDown(name)`(A/D/Left/Right/Space/F1… 不分大小寫)、`Input.IsMouseButtonDown("left"/"right"/"middle" 或數字)`、`Input.MouseX()`/`MouseY()`;`PlaySound(path[, volume[, loop]])`;`PlayAnimation(entity, clipName)` 依片段名稱切換 Animator 動畫。`Input::KeyFromName` 提供純邏輯按鍵名稱對應。
+- **可操作角色示範**:預設場景新增 `Player`(`scripts/player_controller.lua`),Play 時以 A/D 或左右方向鍵移動並自動在 Idle/Walk 片段間切換,起步播放音效;匯出的 Runtime 同樣可操作。
+- **Runtime 強化**:視窗縮放時自動更新主相機投影比例;`FileSystem::ResolveAssetPath` 會額外從執行檔目錄與其 `assets/` 找資產,匯出遊戲可從任意工作目錄啟動。
+- **遊戲音訊**:`AudioSource`(Clip 路徑、Volume、Loop、PlayOnAwake)與 `AudioListener`(Primary、Volume);Play 時 `AudioSystem` 依元件設定播放/停止音效,Stop 或切換場景時自動清理。Inspector 可編輯並試聽來源音效。
+- **執行期體驗**:Play/Paused 時 Scene Viewport 以 Box2D 實際 fixture 繪製物理除錯框(動態綠色、靜態青色,可由 View > Physics Debug 開關);Console 新增 Trace/Info/Warn/Error 等級過濾與關鍵字搜尋;Scene Viewport 取得焦點時可按 Space 切換 Pause/Resume。
+- **Sprite 動畫**:`SpriteRenderer` 支援 spritesheet 切格(Columns/Rows),`Animator` 保存多段 `AnimationClip`(名稱、起始 frame、長度、FPS、Loop)。Tools 視窗的 Animation 分頁可新增/刪除片段、調整參數,並以時間軸按鈕即時預覽;Play 模式由 `AnimationSystem` 推進動畫並更新 atlas UV。
+- **Tilemap**:`Tilemap` 元件保存尺寸、tile 大小、atlas 與每格圖磚索引。Tools 視窗的 Tilemap 分頁提供圖磚調色盤與地圖筆刷(左鍵/拖曳繪製、右鍵擦除、Clear/Fill),Play 模式由 `PhysicsSystem` 為非空格建立 Box2D 靜態碰撞。
+- **Prefab 與資產流程**:Hierarchy 右鍵 `Save as Prefab` 可將 Entity 子樹存到 `prefabs/<Name>.prefab.json`;重新整理 Assets 後可從 Prefabs 群組拖曳到 Scene Viewport 實例化(以滑鼠世界座標定位)。Inspector 的 Prefab Instance 區塊提供 `Reload Prefab`(重新讀取來源檔、保留位置與父節點)與 `Apply to Prefab`(以目前實例覆寫來源檔);Undo/Redo 涵蓋實例化與重新載入。Assets 面板提供貼圖縮圖/尺寸預覽、音效雙擊試聽、Prefab/腳本提示,按 `Refresh` 可重新掃描目錄。
+- **Play 模式**:Play 前自動快照,Playing 時執行 Box2D、Lua 與動態 Sprite;刪除或更換相機/動態實體後會自動清理失效參考,不會在 Play 時崩潰;Pause 凍結;Stop 還原快照。F5/F9 仍可手動存讀場景。
+- **Hierarchy** 列出場景實體(可過濾、可隱藏 10,000 個背景 Sprite);**Inspector** 編輯 Tag、Transform、Sprite(含貼圖路徑與拖放指派)、Camera、Rigidbody2D、BoxCollider2D。
+- **Assets** 面板列出 textures/scripts/sounds/shaders/fonts,可拖曳貼圖到 Sprite、雙擊 wav 試聽;**Console** 面板即時顯示 ENGINE/APP log 並可清空。
 - 音訊由 miniaudio 播放 `sounds/click.wav`;`P` 鍵或 Debug 面板按鈕可播放。
-- 場景以 EnTT Entity 建立:100×100 共 10,000 個背景 Sprite、12 個環繞/脈動 Sprite,以及 18 個受重力影響並堆疊在靜態地面上的物理方塊;相機也是場景中的 Entity。
-- 所有 Sprite 共用同一張由 `ResourceManager` 載入的 `textures/checker.png`(重複要求命中快取),以 tint 顏色與 tiling 區分。
-- 操作:`WASD` 平移、`Q/E` 旋轉、滑鼠滾輪縮放;`F5` 將場景存成 `scene.json`,`F9` 重新載入並繼續播放動畫,`P` 播放音效。滑鼠在 ImGui 面板上時不會同時控制相機。Lua 腳本 `assets/scripts/spinner.lua` 會驅動 `LuaSpinner` 實體漂浮與旋轉。
+- **預設啟動為空白場景**:只建立必要的 `Camera` Entity(與 `AudioListener`),不載入示範用的 10,000 顆背景 Sprite、動畫角色、Tilemap、音效來源或物理方塊;可用工具列的 Empty/Sprite/Camera 按鈕或 File > New Scene 重新開始。
+- 空白場景中按工具列 `Sprite` 會使用 `textures/checker.png`(透過 `ResourceManager` 載入/快取)。
+- 操作:滑鼠滾輪以游標所在視口縮放(`0.1`~`20` 倍)、滑鼠中鍵拖曳平移、`R` 或 View > Reset View 重設視角(位置/旋轉歸零、縮放 1.0);已停用 Q/E 旋轉避免視角意外傾斜且不提供 WASD 平移;工具列可切換 Move/Rotate/Scale Gizmo、Grid 與 Snap;選取有 SpriteRenderer 的實體會顯示外框,拖曳 Gizmo 直接修改 Transform 並與 Inspector 同步;`F5` 將場景存成 `scene.json`,`F9` 重新載入並繼續播放動畫,`P` 播放音效。滑鼠在 ImGui 面板上時不會同時控制相機。示範資產與腳本(`textures/hero_sheet.png`、`textures/tileset.png`、`scripts/player_controller.lua`、`scripts/spinner.lua`、`sounds/click.wav`)仍保留在 `assets/`,可手動加入 Entity 後使用。
 - 每秒 log 一次 quad 數、draw call、vertex 數與 fps。
-- 啟動 log 會顯示貼圖 id、`same handle=true`、`textures 1 load(s) / 1 hit(s)`;關閉時顯示 release 前後 Handle 的有效性。
+- 啟動 log 會顯示載入的貼圖快取統計;關閉時顯示 release 前後 Handle 的有效性。
 - 鍵盤、滑鼠按鍵、滾輪、視窗縮放都會印出事件 log;滑鼠移動為 Trace 等級。
 - `ESC` 或視窗右上角 X 關閉即結束(log 顯示 `Application run loop end` / `Engine shutdown`,exit 0)。
 - `EscapeWatchLayer` 用來驗證 `handled`:正常情況下不應看到 `Escape reached lower layer` 警告。
@@ -109,19 +122,51 @@ ctest --test-dir build --output-on-failure
 ENGINE_TEST_FRAMES=15 ./build/bin/Sandbox
 ```
 
-M15 驗收通過:`ModelLoader::LoadObj` 解析 `assets/models/sphere.obj`(693 頂點/3,840 索引),`Mesh::Create` 上傳 GPU;`Renderer3D` 以 `basic3d` shader 取樣 checker albedo,球體貼圖與方向光正常。Debug 面板顯示 `3D: 3 mesh(es) | 3 draw call(s)`;ModelTests 與 RendererTests 通過,8/8 測試通過,Sandbox exit 0。
+M25 驗收通過:腳本可透過 Input API 讀取按鍵/滑鼠、以 PlayAnimation 切換角色動畫、以 PlaySound 播放音效;Sandbox 與匯出的 Runtime 可用 A/D 或左右鍵操作 Player;Runtime 視窗縮放不變形且可從任意目錄執行。`ScriptApiTests` 驗證按鍵名稱對應、無視窗輸入安全、PlayAnimation 切換片段與即時 UV 更新及缺少 Animator 的安全行為。14/14 測試通過,Sandbox exit 0。
+
+M24 驗收通過:`Runtime` 與 `Sandbox` 皆支援命令列參數;匯出流程(`GameExporter`)產生包含 Runtime、scene.json、assets 與 export-info.json 的獨立遊戲資料夾,匯出的 `Runtime --scene scene.json --frames N` 可不開編輯器執行場景。`ExportTests` 驗證參數解析、資產收集、匯出與場景 round-trip。13/13 測試通過,Sandbox exit 0。
+
+M23 驗收通過:`AudioSource`/`AudioListener` 可存讀檔並在 Play 啟動場景音效;Play 模式可視化所有物理碰撞框;Console 可過濾等級/關鍵字定位執行期錯誤;視口焦點提供 Space 暫停快捷鍵。`AudioRuntimeTests` 驗證音訊序列化、無音訊裝置安全行為與物理除錯形狀。12/12 測試通過,Sandbox exit 0。
+
+M22 驗收通過:`AnimationSystem` 支援 spritesheet 多片段循環/非循環播放與暫停,Animation 分頁可即時預覽與編輯片段;Tilemap 分頁可從圖磚調色盤繪製地圖並以 Undo/Redo 還原,Play 模式由 Box2D 建立 tile 碰撞。`AnimationTilemapTests` 驗證 UV 切格、播放/循環/停止、動畫與 Tilemap 序列化、tile 碰撞。11/11 測試通過,Sandbox exit 0。
+
+M21 驗收通過:`Prefab` 模組可將 Entity 子樹存成 JSON、重複實例化(重建新 UUID、保留元件與父子關係),並可重新載入更新後的 Prefab;Assets 面板新增 Prefabs 群組、貼圖縮圖與預覽。`PrefabTests` 驗證存檔/實例化/重載/快照保存。10/10 測試通過,Sandbox exit 0。
+
+M20 驗收通過:新增 EditorHistory 快照式 Undo/Redo(Ctrl+Z/Ctrl+Y),覆蓋 Entity 新增刪除、父子關係、元件增刪、Inspector 編輯與 Gizmo 拖曳;新增多場景 New/Open/Save As/Reload、Recent Scenes 與未存變更標記。`EditorHistoryTests` 驗證歷史堆疊與場景快照字串 round-trip。9/9 測試通過,Sandbox exit 0。
+
+M19 驗收通過:新增 Scene Viewport 格線與 Snap、選取外框及 Move/Rotate/Scale Gizmo,拖曳軸/中心控點可修改 Transform(支援父節點座標換算與吸附);視口平移改為滑鼠中鍵拖曳,不綁 WASD。`GizmoTests` 驗證吸附、命中測試、三種拖曳與相機平移。8/8 測試通過,Sandbox exit 0。
+
+M18 驗收通過:Sandbox 改為純 2D 編輯器介面,提供 File/Edit/Play/View/Help 選單列與工具列(Play/Pause/Stop、Save/Load、快速新增 Empty/Sprite/Camera)。Play 模式會先快照場景,執行物理、Lua 與動態 Sprite;Pause 凍結模擬;Stop 還原快照並清除暫存檔。新增 Assets 面板(掃描 textures/scripts/sounds/shaders/fonts,可拖曳貼圖到 Sprite、雙擊音效試聽)與 Console 面板(即時顯示 ENGINE/APP log,可清空)。7/7 測試通過,Sandbox exit 0。
+
+2D-only 清理:移除 `Renderer3D`、`Mesh`、`OpenGLMesh`、`PerspectiveCamera`、`ModelLoader`、`MeshRenderSystem3D`、`MeshRenderer3D`、`Rotation3D`、3D 資源與 `ModelTests`,序列化/Inspector/文件同步更新。7/7 測試通過,Sandbox exit 0。
+
+M17 驗收通過:`+ Add Entity` 建立 Entity 並自動附加 Transform;Hierarchy 以樹狀顯示 `Parent` 階層,拖曳 Entity 可重新掛載(含循環檢查),右鍵可新增子 Entity/清除父節點/刪除(遞迴刪除子樹與 Box2D body)。Inspector 提供 `Add Component` 與各元件 `Remove`;`TransformSystem` 以父矩陣組合子 Entity,存讀檔會保存並還原 `parent` UUID。Sandbox 的 `OrbitChild` 掛在 `OrbitParent` 下示範公轉。8/8 測試通過,Sandbox exit 0。
+
 
 > 備註:本次環境的 WSL 9p/OneDrive I/O 使獨立 Debug configure 停滯,未完成 Debug 實測;Release 已完整驗證,Debug 建置指令相同。
+
+## 後續規劃(M19–M24)
+
+完整內容見 [`專案架構.md`](專案架構.md) 的「M18 之後」:
+
+1. **M19** ✅ 視口 Gizmo(移動/旋轉/縮放)、格線吸附;視角平移改用滑鼠中鍵
+2. **M20** ✅ Undo/Redo、多場景 New/Open/Save As 與未存提示
+3. **M21** ✅ Prefab、資產重新掃描、縮圖與預覽
+4. **M22** ✅ Sprite 動畫/Spritesheet、Tilemap 編輯器
+5. **M23** ✅ 場景音源元件、物理除錯繪製、執行期體驗
+6. **M24** ✅ Editor/Runtime 拆分與可執行遊戲匯出
+7. **M25** ✅ 遊戲性延伸:Lua 輸入/音效/動畫 API、可操作角色、Runtime 縮放與可攜路徑
 
 ## 目前已知限制(未來里程碑處理)
 
 - 渲染後端目前只有 OpenGL 4.5 core;`GlLoader` 是內建的 glad 等價實作,尚未換成預生成的 glad。
 - M4 的批次以單一 shader、`sampler2D u_Textures[16]` 陣列完成;超過 16 張貼圖或 10,000 quad 會自動 flush(尚未做跨批次排序)。
-- M5 的 `SpriteRenderSystem` 每幀依 `Transform.Position.z` 排序(10k 規模可接受),尚無 Parent/Child 階層。
+- M5 的 `SpriteRenderSystem` 每幀依 `Transform.Position.z` 排序(10k 規模可接受)。
 - M6 的 Handle 不支援參考計數自動卸載:`Release` 會讓所有副本失效,資源在所有 Handle 副本解構後才真正釋放;快取為單執行緒。
-- M7 只序列化資料元件,不保存 Parent/Child、執行期動畫狀態與非快取來源的貼圖;相機 controller 的縮放由相機邊界推回。
+- AI/行為僅有 Lua 基本 API(無實體尋找、生成/刪除與碰撞回呼);Parent/Child 重新掛載時不會保持原本的世界座標。
 - 事件目前即時派發,尚未做每幀事件佇列;`Input` 只提供 polling,沒有 pressed/released 邊緣查詢。
 - 尚未實作文字輸入(char callback)。
+- 引擎與編輯器目前專注 2D;3D 模組已移除。
 
 ## 目錄結構
 
@@ -137,7 +182,7 @@ M15 驗收通過:`ModelLoader::LoadObj` 解析 `assets/models/sphere.obj`(693 �
 └─ engine/              # 引擎專案
    ├─ CMakeLists.txt
    ├─ cmake/            # 編譯警告設定
-   ├─ assets/           # shaders/、textures/、sounds/、scripts/、fonts/、models/
+   ├─ assets/           # shaders/、textures/、sounds/、scripts/、fonts/
    ├─ third_party/      # stb_image.h
    ├─ tools/            # 產生測試貼圖的腳本
    ├─ engine/           # Engine 靜態庫(include=公開標頭, src=實作)
@@ -161,5 +206,5 @@ M15 驗收通過:`ModelLoader::LoadObj` 解析 `assets/models/sphere.obj`(693 �
    │     ├─ resource/    # ResourceManager
    │     └─ scene/       # Scene、SceneSerializer、systems/(Transform、SpriteRender、Camera、Physics、Script)
    ├─ sandbox/          # Sandbox 執行檔(定義 CreateApplication)
-   └─ tests/            # EngineTests、RendererTests、SceneTests、ResourceTests、SceneSerializerTests、PhysicsTests、ScriptTests、ModelTests
+   └─ tests/            # EngineTests、RendererTests、SceneTests、ResourceTests、SceneSerializerTests、PhysicsTests、ScriptTests
 ```

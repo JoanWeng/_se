@@ -54,10 +54,58 @@ engine_target_warnings(ScriptTests)
 
 add_test(NAME ScriptTests COMMAND ScriptTests)
 
-add_executable(ModelTests ModelTests.cpp)
+add_executable(GizmoTests GizmoTests.cpp)
 
-target_link_libraries(ModelTests PRIVATE Engine)
+target_link_libraries(GizmoTests PRIVATE Engine)
 
-engine_target_warnings(ModelTests)
+engine_target_warnings(GizmoTests)
 
-add_test(NAME ModelTests COMMAND ModelTests)
+add_test(NAME GizmoTests COMMAND GizmoTests)
+
+add_executable(EditorHistoryTests EditorHistoryTests.cpp)
+
+target_link_libraries(EditorHistoryTests PRIVATE Engine)
+
+engine_target_warnings(EditorHistoryTests)
+
+add_test(NAME EditorHistoryTests COMMAND EditorHistoryTests)
+
+add_executable(PrefabTests PrefabTests.cpp)
+
+target_link_libraries(PrefabTests PRIVATE Engine)
+
+engine_target_warnings(PrefabTests)
+
+add_test(NAME PrefabTests COMMAND PrefabTests)
+
+add_executable(AnimationTilemapTests AnimationTilemapTests.cpp)
+
+target_link_libraries(AnimationTilemapTests PRIVATE Engine)
+
+engine_target_warnings(AnimationTilemapTests)
+
+add_test(NAME AnimationTilemapTests COMMAND AnimationTilemapTests)
+
+add_executable(AudioRuntimeTests AudioRuntimeTests.cpp)
+
+target_link_libraries(AudioRuntimeTests PRIVATE Engine)
+
+engine_target_warnings(AudioRuntimeTests)
+
+add_test(NAME AudioRuntimeTests COMMAND AudioRuntimeTests)
+
+add_executable(ExportTests ExportTests.cpp)
+
+target_link_libraries(ExportTests PRIVATE Engine)
+
+engine_target_warnings(ExportTests)
+
+add_test(NAME ExportTests COMMAND ExportTests)
+
+add_executable(ScriptApiTests ScriptApiTests.cpp)
+
+target_link_libraries(ScriptApiTests PRIVATE Engine)
+
+engine_target_warnings(ScriptApiTests)
+
+add_test(NAME ScriptApiTests COMMAND ScriptApiTests)

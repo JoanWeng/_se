@@ -138,25 +138,31 @@ set(ENGINE_SOURCES
     src/application/LayerStack.cpp
     src/audio/AudioEngine.cpp
     src/audio/miniaudio_impl.cpp
+    src/core/CommandLine.cpp
     src/core/Log.cpp
     src/core/UUID.cpp
+    src/editor/AnimationPanel.cpp
+    src/editor/AssetBrowserPanel.cpp
+    src/editor/ConsolePanel.cpp
+    src/editor/EditorHistory.cpp
+    src/editor/Prefab.cpp
+    src/editor/GameExporter.cpp
+    src/editor/Gizmo.cpp
     src/editor/SceneHierarchyPanel.cpp
+    src/editor/TilemapPanel.cpp
     src/imgui/ImGuiLayer.cpp
     src/platform/FileSystem.cpp
     src/platform/GlfwWindow.cpp
     src/platform/Input.cpp
     src/renderer/CameraController.cpp
     src/renderer/Font.cpp
-    src/renderer/ModelLoader.cpp
     src/renderer/RenderCommand.cpp
     src/renderer/Renderer2D.cpp
-    src/renderer/Renderer3D.cpp
     src/renderer/TextRenderer.cpp
     src/renderer/opengl/GlLoader.cpp
     src/renderer/opengl/OpenGLBuffer.cpp
     src/renderer/opengl/OpenGLContext.cpp
     src/renderer/opengl/OpenGLFramebuffer.cpp
-    src/renderer/opengl/OpenGLMesh.cpp
     src/renderer/opengl/OpenGLShader.cpp
     src/renderer/opengl/OpenGLTexture2D.cpp
     src/renderer/opengl/OpenGLVertexArray.cpp
@@ -165,6 +171,8 @@ set(ENGINE_SOURCES
     src/resource/ResourceManager.cpp
     src/scene/Scene.cpp
     src/scene/SceneSerializer.cpp
+    src/scene/systems/AnimationSystem.cpp
+    src/scene/systems/AudioSystem.cpp
     src/scene/systems/CameraSystem.cpp
     src/scene/systems/PhysicsSystem.cpp
     src/scene/systems/ScriptSystem.cpp

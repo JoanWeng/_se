@@ -17,6 +17,7 @@ include(CompilerWarnings)
 
 add_subdirectory(engine)
 add_subdirectory(sandbox)
+add_subdirectory(runtime)
 
 if(ENGINE_BUILD_TESTS)
     enable_testing()

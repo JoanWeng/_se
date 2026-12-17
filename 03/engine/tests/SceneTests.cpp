@@ -80,6 +80,37 @@ void TestTransformSystem() {
           "unit Y rotates to -X");
 }
 
+void TestHierarchy() {
+    using namespace engine;
+
+    Scene scene;
+    Entity parent = scene.CreateEntity("Parent");
+    auto& parentTransform = parent.AddComponent<Transform>();
+    parentTransform.Position = {2.0f, 0.0f, 0.0f};
+    parentTransform.Rotation = glm::radians(90.0f);
+
+    Entity child = scene.CreateEntity("Child");
+    auto& childTransform = child.AddComponent<Transform>();
+    childTransform.Position = {1.0f, 0.0f, 0.0f};
+
+    Check(scene.SetParent(child, parent), "set parent succeeds");
+    Check(scene.GetParent(child) == parent, "parent lookup returns parent");
+    Check(scene.GetChildren(parent).size() == 1, "parent has one child");
+    Check(!scene.SetParent(parent, child), "cycle is rejected");
+
+    TransformSystem::Update(scene);
+    Check(NearVec(childTransform.Matrix * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f),
+                  glm::vec3(2.0f, 1.0f, 0.0f)),
+          "child transform composes with parent");
+
+    scene.ClearParent(child);
+    TransformSystem::Update(scene);
+    Check(NearVec(childTransform.Matrix * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f),
+                  glm::vec3(1.0f, 0.0f, 0.0f)),
+          "clearing parent restores local transform");
+    Check(!scene.GetParent(child).IsValid(), "cleared parent lookup is invalid");
+}
+
 void TestCameraSystem() {
     using namespace engine;
 
@@ -116,6 +147,7 @@ void TestUUID() {
 int main() {
     TestEntityBasics();
     TestTransformSystem();
+    TestHierarchy();
     TestCameraSystem();
     TestUUID();
 

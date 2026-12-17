@@ -5,6 +5,7 @@
 #include <engine/scene/Entity.h>
 #include <engine/scene/Scene.h>
 #include <engine/scene/SceneSerializer.h>
+#include <engine/scene/systems/TransformSystem.h>
 
 #include <glm/glm.hpp>
 
@@ -152,6 +153,38 @@ void TestRoundTrip() {
     }
 }
 
+void TestParentRoundTrip() {
+    using namespace engine;
+
+    Scene source;
+    Entity parent = source.CreateEntity("Parent");
+    auto& parentTransform = parent.AddComponent<Transform>();
+    parentTransform.Position = {3.0f, 1.0f, 0.0f};
+
+    Entity child = source.CreateEntity("Child");
+    auto& childTransform = child.AddComponent<Transform>();
+    childTransform.Position = {0.5f, -0.25f, 0.0f};
+    Check(source.SetParent(child, parent), "serializer scene sets parent");
+
+    SceneSerializer serializer(source);
+    Check(serializer.Serialize("scene-hierarchy-test.json"), "hierarchy serialize succeeds");
+
+    Scene target;
+    SceneSerializer loader(target);
+    Check(loader.Deserialize("scene-hierarchy-test.json"), "hierarchy deserialize succeeds");
+
+    Entity loadedParent = FindEntity(target, "Parent");
+    Entity loadedChild = FindEntity(target, "Child");
+    Check(loadedParent.IsValid() && loadedChild.IsValid(), "hierarchy entities restored");
+    Check(target.GetParent(loadedChild) == loadedParent, "parent relationship restored");
+
+    TransformSystem::Update(target);
+    const auto& loadedChildTransform = loadedChild.GetComponent<Transform>();
+    Check(NearVec(loadedChildTransform.Matrix * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f),
+                  glm::vec3(3.5f, 0.75f, 0.0f)),
+          "restored hierarchy composes transforms");
+}
+
 void TestMalformedAndMissing() {
     using namespace engine;
 
@@ -177,6 +210,7 @@ int main() {
     engine::Log::Init();
 
     TestRoundTrip();
+    TestParentRoundTrip();
     TestMalformedAndMissing();
 
     if (g_Failures == 0) {

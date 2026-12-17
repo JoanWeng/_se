@@ -1,9 +1,12 @@
 #include <engine/scene/systems/ScriptSystem.h>
 
 #include <engine/FileSystem.h>
+#include <engine/Input.h>
+#include <engine/audio/AudioEngine.h>
 #include <engine/Log.h>
 #include <engine/scene/Components.h>
 #include <engine/scene/Scene.h>
+#include <engine/scene/systems/AnimationSystem.h>
 
 extern "C" {
 #include <lauxlib.h>
@@ -11,6 +14,8 @@ extern "C" {
 #include <lualib.h>
 }
 
+#include <algorithm>
+#include <cctype>
 #include <string>
 #include <unordered_map>
 
@@ -88,6 +93,83 @@ int LuaSetScale(lua_State* L) {
     return 0;
 }
 
+int LuaInputIsKeyDown(lua_State* L) {
+    const char* name = luaL_checkstring(L, 1);
+    lua_pushboolean(L, Input::IsKeyDown(Input::KeyFromName(name)) ? 1 : 0);
+    return 1;
+}
+
+int LuaInputIsMouseButtonDown(lua_State* L) {
+    int button = 0;
+    if (lua_isnumber(L, 1)) {
+        button = static_cast<int>(luaL_checkinteger(L, 1));
+    } else {
+        std::string name = luaL_checkstring(L, 1);
+        std::transform(name.begin(), name.end(), name.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (name == "left") {
+            button = static_cast<int>(MouseButton::Left);
+        } else if (name == "right") {
+            button = static_cast<int>(MouseButton::Right);
+        } else if (name == "middle") {
+            button = static_cast<int>(MouseButton::Middle);
+        } else {
+            button = -1;
+        }
+    }
+    const bool down =
+        button >= 0 && Input::IsMouseButtonDown(static_cast<MouseButton>(button));
+    lua_pushboolean(L, down ? 1 : 0);
+    return 1;
+}
+
+int LuaInputMouseX(lua_State* L) {
+    lua_pushnumber(L, Input::MouseX());
+    return 1;
+}
+
+int LuaInputMouseY(lua_State* L) {
+    lua_pushnumber(L, Input::MouseY());
+    return 1;
+}
+
+int LuaPlaySound(lua_State* L) {
+    const char* path = luaL_checkstring(L, 1);
+    const float volume = static_cast<float>(luaL_optnumber(L, 2, 1.0));
+    const bool loop = lua_toboolean(L, 3) != 0;
+    if (AudioEngine::IsInitialized()) {
+        AudioEngine::PlaySound(path, volume, loop);
+    }
+    return 0;
+}
+
+int LuaPlayAnimation(lua_State* L) {
+    const entt::entity handle = ToEntity(L, 1);
+    const char* name = luaL_checkstring(L, 2);
+    if (!s_Scene || !s_Scene->GetRegistry().valid(handle)) {
+        return 0;
+    }
+    auto& registry = s_Scene->GetRegistry();
+    auto* animator = registry.try_get<Animator>(handle);
+    if (!animator) {
+        return 0;
+    }
+    for (std::size_t i = 0; i < animator->Clips.size(); ++i) {
+        if (animator->Clips[i].Name == name) {
+            animator->CurrentClip = static_cast<int>(i);
+            animator->CurrentFrame = animator->Clips[i].FirstFrame;
+            animator->Time = 0.0f;
+            animator->Playing = true;
+            if (const auto* sprite = registry.try_get<SpriteRenderer>(handle)) {
+                AnimationSystem::ApplyFrame(*sprite, *animator);
+            }
+            return 0;
+        }
+    }
+    ENGINE_CORE_WARN("[Lua] Animation clip '{}' not found", name);
+    return 0;
+}
+
 void RegisterApi(lua_State* L) {
     lua_register(L, "Log", LuaLog);
     lua_register(L, "GetPosition", LuaGetPosition);
@@ -95,6 +177,19 @@ void RegisterApi(lua_State* L) {
     lua_register(L, "GetRotation", LuaGetRotation);
     lua_register(L, "SetRotation", LuaSetRotation);
     lua_register(L, "SetScale", LuaSetScale);
+    lua_register(L, "PlaySound", LuaPlaySound);
+    lua_register(L, "PlayAnimation", LuaPlayAnimation);
+
+    lua_newtable(L);
+    lua_pushcfunction(L, LuaInputIsKeyDown);
+    lua_setfield(L, -2, "IsKeyDown");
+    lua_pushcfunction(L, LuaInputIsMouseButtonDown);
+    lua_setfield(L, -2, "IsMouseButtonDown");
+    lua_pushcfunction(L, LuaInputMouseX);
+    lua_setfield(L, -2, "MouseX");
+    lua_pushcfunction(L, LuaInputMouseY);
+    lua_setfield(L, -2, "MouseY");
+    lua_setglobal(L, "Input");
 }
 
 void ReportError(const std::string& context) {

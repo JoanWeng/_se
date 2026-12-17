@@ -1,20 +1,26 @@
 #include <engine/Application.h>
+#include <engine/CommandLine.h>
+#include <engine/FileSystem.h>
 #include <engine/Log.h>
 #include <engine/audio/AudioEngine.h>
+#include <engine/editor/AnimationPanel.h>
+#include <engine/editor/AssetBrowserPanel.h>
+#include <engine/editor/ConsolePanel.h>
+#include <engine/editor/EditorHistory.h>
+#include <engine/editor/GameExporter.h>
+#include <engine/editor/Gizmo.h>
+#include <engine/editor/Prefab.h>
 #include <engine/editor/SceneHierarchyPanel.h>
+#include <engine/editor/TilemapPanel.h>
 #include <engine/events/EventDispatcher.h>
 #include <engine/events/KeyEvent.h>
 #include <engine/events/MouseEvent.h>
 #include <engine/events/WindowEvent.h>
 #include <engine/renderer/CameraController.h>
 #include <engine/renderer/Font.h>
-#include <engine/renderer/Mesh.h>
-#include <engine/renderer/ModelLoader.h>
-#include <engine/renderer/PerspectiveCamera.h>
 #include <engine/renderer/Framebuffer.h>
 #include <engine/renderer/RenderCommand.h>
 #include <engine/renderer/Renderer2D.h>
-#include <engine/renderer/Renderer3D.h>
 #include <engine/renderer/TextRenderer.h>
 #include <engine/resource/Handle.h>
 #include <engine/resource/ResourceManager.h>
@@ -22,6 +28,8 @@
 #include <engine/scene/Entity.h>
 #include <engine/scene/Scene.h>
 #include <engine/scene/SceneSerializer.h>
+#include <engine/scene/systems/AnimationSystem.h>
+#include <engine/scene/systems/AudioSystem.h>
 #include <engine/scene/systems/CameraSystem.h>
 #include <engine/scene/systems/PhysicsSystem.h>
 #include <engine/scene/systems/ScriptSystem.h>
@@ -30,12 +38,17 @@
 
 #include <imgui.h>
 
+#include <algorithm>
+
 #include <glm/glm.hpp>
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <array>
 #include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <string>
 #include <cstdlib>
 #include <vector>
 
@@ -46,6 +59,10 @@ constexpr float kSpacing = 0.019f;
 constexpr float kSpriteSize = 0.016f;
 constexpr int kMoverCount = 12;
 constexpr const char* kScenePath = "scene.json";
+constexpr const char* kPlaybackSnapshotPath = "editor-playback.json";
+constexpr const char* kSceneDir = "scenes";
+
+enum class PlayState { Edit, Playing, Paused };
 
 struct Mover {
     engine::Entity Entity;
@@ -69,16 +86,15 @@ public:
                 ENGINE_APP_INFO("Auto close after {} frames", m_MaxFrames);
             }
         }
+        const int cliFrames = engine::CommandLine::GetIntOption("--frames", 0);
+        if (cliFrames > 0) {
+            m_MaxFrames = static_cast<engine::u32>(cliFrames);
+            ENGINE_APP_INFO("Auto close after {} frames (--frames)", m_MaxFrames);
+        }
 
         engine::ResourceManager::Init();
         engine::Renderer2D::Init();
-        engine::Renderer3D::Init();
         m_Font = engine::Font::Load("fonts/DejaVuSans.ttf", 48.0f);
-        m_Cube = engine::Mesh::CreateCube();
-        const engine::ModelData sphere = engine::ModelLoader::LoadObj("models/sphere.obj");
-        m_Sphere = engine::Mesh::Create(sphere.Vertices, sphere.Indices);
-        m_Camera3D.SetProjection(45.0f, 1280.0f / 720.0f, 0.1f, 100.0f);
-        m_Camera3D.SetPosition({0.0f, 1.1f, 3.4f});
         const bool audioAvailable = engine::AudioEngine::Init();
         (void)audioAvailable;
         engine::PhysicsSystem::Init();
@@ -86,11 +102,35 @@ public:
         CreateFramebuffer();
         CreateTextures();
         CreateScene();
+        m_CurrentScenePath = kScenePath;
+        m_Dirty = false;
+        m_History.Clear();
+        m_HierarchyPanel.SetHistory(&m_History);
+        m_HierarchyPanel.SetOnSceneModified([this] { m_Dirty = true; });
+        m_HierarchyPanel.SetOnPrefabSaved([this] { m_AssetBrowser.Refresh(); });
+        m_AnimationPanel.SetScene(m_Scene.get());
+        m_AnimationPanel.SetHistory(&m_History);
+        m_AnimationPanel.SetOnSceneModified([this] { m_Dirty = true; });
+        m_TilemapPanel.SetScene(m_Scene.get());
+        m_TilemapPanel.SetHistory(&m_History);
+        m_TilemapPanel.SetOnSceneModified([this] { m_Dirty = true; });
+        std::error_code directoryError;
+        std::filesystem::create_directories(kSceneDir, directoryError);
+
+        const std::string startupScene = engine::CommandLine::GetOption("--scene");
+        if (!startupScene.empty()) {
+            LoadSceneFrom(startupScene);
+        }
+        const std::string exportDir = engine::CommandLine::GetOption("--export");
+        if (!exportDir.empty()) {
+            ExportGame(exportDir, engine::CommandLine::GetOption("--title", "My Game"));
+            engine::Application::Get().Close();
+        }
 
         const auto& textureStats = engine::ResourceManager::GetTextures().GetStats();
         const auto& shaderStats = engine::ResourceManager::GetShaders().GetStats();
 
-        ENGINE_APP_INFO("Entities: {} (WASD move, Q/E rotate, scroll zoom, F5 save, F9 load, P sound)",
+        ENGINE_APP_INFO("Entities: {} (middle-drag pan, wheel zoom, R reset view, F5 save, F9 load, P sound)",
                         m_Scene->GetEntityCount());
         ENGINE_APP_INFO("Resources: textures {} load(s) / {} hit(s), shaders {} load(s) / {} hit(s)",
                         textureStats.Loads, textureStats.Hits, shaderStats.Loads,
@@ -98,13 +138,14 @@ public:
     }
 
     void OnDetach() override {
+        if (m_Scene) {
+            engine::AudioSystem::StopScene(*m_Scene);
+        }
         ENGINE_APP_INFO("Texture valid before release: {}", m_Texture.IsValid());
         engine::ResourceManager::ReleaseTexture(m_Texture);
         ENGINE_APP_INFO("Texture valid after release: {}", m_Texture.IsValid());
 
         m_Movers.clear();
-        m_Cube.reset();
-        m_Sphere.reset();
         m_Font.reset();
         m_CameraController.reset();
         m_Scene.reset();
@@ -112,34 +153,46 @@ public:
         engine::ScriptSystem::Shutdown();
         engine::PhysicsSystem::Shutdown();
         engine::AudioEngine::Shutdown();
-        engine::Renderer3D::Shutdown();
         engine::Renderer2D::Shutdown();
         engine::ResourceManager::Shutdown();
         ENGINE_APP_INFO("SandboxLayer detached");
     }
 
     void OnFixedUpdate(float fixedDt) override {
-        if (m_Scene) {
+        if (m_Scene && m_PlayState == PlayState::Playing) {
             engine::PhysicsSystem::Update(*m_Scene, fixedDt);
         }
     }
 
     void OnUpdate(float dt) override {
+        PruneInvalidMovers();
+        EnsureCameraController();
+
         if (m_CameraController) {
             m_CameraController->OnUpdate(dt);
         }
-        m_Elapsed += dt;
 
-        for (Mover& mover : m_Movers) {
-            const float radius =
-                mover.BaseRadius + 0.06f * std::sin(m_Elapsed * 2.0f + mover.Phase);
+        if (m_PlayState == PlayState::Playing) {
+            m_Elapsed += dt;
 
-            auto& transform = mover.Entity.GetComponent<engine::Transform>();
-            transform.Position = {mover.Direction.x * radius, mover.Direction.y * radius, 1.0f};
-            transform.Rotation += mover.RotationSpeed * dt;
+            for (Mover& mover : m_Movers) {
+                if (!mover.Entity.IsValid() ||
+                    !mover.Entity.HasComponent<engine::Transform>()) {
+                    continue;
+                }
+                const float radius =
+                    mover.BaseRadius + 0.06f * std::sin(m_Elapsed * 2.0f + mover.Phase);
+
+                auto& transform = mover.Entity.GetComponent<engine::Transform>();
+                transform.Position = {mover.Direction.x * radius,
+                                      mover.Direction.y * radius, 1.0f};
+                transform.Rotation += mover.RotationSpeed * dt;
+            }
+
+            engine::ScriptSystem::Update(*m_Scene, dt);
+            engine::AnimationSystem::Update(*m_Scene, dt);
         }
 
-        engine::ScriptSystem::Update(*m_Scene, dt);
         engine::TransformSystem::Update(*m_Scene);
 
         m_LogAccumulator += dt;
@@ -171,49 +224,17 @@ public:
             m_SceneStats = engine::Renderer2D::GetStats();
 
             engine::Renderer2D::BeginScene(*camera);
-            engine::TextRenderer::DrawString(m_Font, "Hello, Engine!",
-                                             {-0.95f, -0.86f}, 0.0025f,
-                                             {0.95f, 0.95f, 1.0f, 1.0f});
-            engine::Renderer2D::EndScene();
-
-            if (m_Cube) {
-                const float orbit = m_Elapsed * 0.35f;
-                m_Camera3D.SetPosition(
-                    {std::sin(orbit) * 3.4f, 1.15f, std::cos(orbit) * 3.4f});
-                m_Camera3D.LookAt({0.0f, 0.0f, 0.0f});
-
-                engine::Renderer3D::BeginScene(m_Camera3D);
-
-                const glm::mat4 cubeTransform =
-                    glm::rotate(glm::mat4(1.0f), m_Elapsed * 0.6f,
-                                glm::vec3(0.0f, 1.0f, 0.0f)) *
-                    glm::rotate(glm::mat4(1.0f), m_Elapsed * 0.4f,
-                                glm::vec3(1.0f, 0.0f, 0.0f));
-                engine::Renderer3D::DrawMesh(m_Cube, cubeTransform,
-                                             {0.92f, 0.55f, 0.32f, 1.0f});
-
-                const glm::mat4 smallTransform =
-                    glm::translate(glm::mat4(1.0f), glm::vec3(1.15f, 0.45f, 0.1f)) *
-                    glm::rotate(glm::mat4(1.0f), m_Elapsed * -0.8f,
-                                glm::vec3(0.0f, 1.0f, 0.0f)) *
-                    glm::scale(glm::mat4(1.0f), glm::vec3(0.42f));
-                engine::Renderer3D::DrawMesh(m_Cube, smallTransform,
-                                             {0.35f, 0.62f, 1.0f, 1.0f});
-
-                if (m_Sphere) {
-                    const glm::mat4 sphereTransform =
-                        glm::translate(glm::mat4(1.0f),
-                                       glm::vec3(-1.25f, 0.5f, 0.25f)) *
-                        glm::rotate(glm::mat4(1.0f), m_Elapsed * -0.5f,
-                                    glm::vec3(0.0f, 1.0f, 0.0f)) *
-                        glm::scale(glm::mat4(1.0f), glm::vec3(1.15f));
-                    engine::Renderer3D::DrawMesh(
-                        m_Sphere, sphereTransform, {1.0f, 1.0f, 1.0f, 1.0f},
-                        m_Texture.GetRef());
-                }
-
-                engine::Renderer3D::EndScene();
+            glm::vec2 viewMin;
+            glm::vec2 viewMax;
+            ComputeViewBounds(*camera, viewMin, viewMax);
+            const float viewHeight = viewMax.y - viewMin.y;
+            if (m_ShowGrid) {
+                DrawGridOverlay(*camera, viewMin, viewMax, viewHeight);
             }
+            DrawPhysicsDebugOverlay(viewHeight);
+            DrawSelectionOverlay(viewHeight);
+            DrawGizmoOverlay(viewHeight);
+            engine::Renderer2D::EndScene();
         }
 
         m_Framebuffer->Unbind();
@@ -224,9 +245,31 @@ public:
     }
 
     void OnImGuiRender() override {
+        HandleShortcuts();
+        DrawMenuBar();
+        DrawToolbar();
         DrawViewport();
-        DrawDebugPanel();
-        m_HierarchyPanel.OnImGuiRender();
+        if (m_ShowHierarchy) {
+            m_HierarchyPanel.OnImGuiRender();
+        }
+        if (m_ShowDebug) {
+            DrawDebugPanel();
+        }
+        if (m_ShowAssets) {
+            m_AssetBrowser.OnImGuiRender();
+        }
+        if (m_ShowConsole) {
+            m_Console.OnImGuiRender();
+        }
+        if (m_ShowAbout) {
+            ImGui::SetNextWindowSize(ImVec2(360.0f, 150.0f), ImGuiCond_FirstUseEver);
+            ImGui::Begin("About Sandbox", &m_ShowAbout);
+            ImGui::Text("Engine Sandbox M25 - 2D editor");
+            ImGui::Text("OpenGL 4.5 | EnTT | Box2D | Lua | ImGui");
+            ImGui::Text("Play mode runs physics, scripts and movers.");
+            ImGui::End();
+        }
+        DrawSceneDialogs();
     }
 
     void OnEvent(engine::Event& event) override {
@@ -268,6 +311,10 @@ public:
                 PlayClickSound();
                 return true;
             }
+            if (e.GetKeyCode() == engine::KeyCode::Delete) {
+                m_HierarchyPanel.DeleteSelected();
+                return true;
+            }
             return false;
         });
 
@@ -306,6 +353,264 @@ private:
         ENGINE_APP_INFO("Framebuffer created ({}x{})", window.Width(), window.Height());
     }
 
+    static void ComputeViewBounds(const engine::OrthographicCamera& camera,
+                                  glm::vec2& outMin, glm::vec2& outMax) {
+        const glm::mat4 inverseViewProjection = glm::inverse(camera.GetViewProjectionMatrix());
+        outMin = glm::vec2(1e9f);
+        outMax = glm::vec2(-1e9f);
+        const glm::vec2 corners[] = {{-1.0f, -1.0f}, {1.0f, -1.0f},
+                                     {1.0f, 1.0f}, {-1.0f, 1.0f}};
+        for (const glm::vec2& corner : corners) {
+            const glm::vec4 world = inverseViewProjection * glm::vec4(corner, 0.0f, 1.0f);
+            const glm::vec2 point{world.x / world.w, world.y / world.w};
+            outMin = glm::min(outMin, point);
+            outMax = glm::max(outMax, point);
+        }
+    }
+
+    glm::vec2 ViewportToWorld(const engine::OrthographicCamera& camera,
+                              const glm::vec2& screenPosition) const {
+        if (!m_ViewportValid) {
+            return glm::vec2(0.0f);
+        }
+        const float width = std::max(m_ViewportMax.x - m_ViewportMin.x, 1.0f);
+        const float height = std::max(m_ViewportMax.y - m_ViewportMin.y, 1.0f);
+        const float u = (screenPosition.x - m_ViewportMin.x) / width;
+        const float v = (screenPosition.y - m_ViewportMin.y) / height;
+        const glm::vec2 ndc{u * 2.0f - 1.0f, 1.0f - v * 2.0f};
+        const glm::vec4 world =
+            glm::inverse(camera.GetViewProjectionMatrix()) * glm::vec4(ndc, 0.0f, 1.0f);
+        return {world.x / world.w, world.y / world.w};
+    }
+
+    static void DrawLine2D(const glm::vec2& a, const glm::vec2& b, float thickness,
+                           const glm::vec4& color) {
+        const glm::vec2 delta = b - a;
+        const float length = glm::length(delta);
+        if (length <= 1e-6f) {
+            return;
+        }
+        engine::Renderer2D::DrawRotatedQuad((a + b) * 0.5f, {length, thickness},
+                                           std::atan2(delta.y, delta.x), color);
+    }
+
+    static void DrawGridOverlay(const engine::OrthographicCamera& camera,
+                                const glm::vec2& viewMin, const glm::vec2& viewMax,
+                                float viewHeight) {
+        const float spacing = 0.1f;
+        const float thickness = viewHeight / 720.0f * 1.2f;
+        const glm::vec4 color{0.75f, 0.80f, 0.90f, 0.13f};
+        const float startX = std::floor(viewMin.x / spacing) * spacing;
+        const float startY = std::floor(viewMin.y / spacing) * spacing;
+        int count = 0;
+        for (float x = startX; x <= viewMax.x && count < 400; x += spacing, ++count) {
+            DrawLine2D({x, viewMin.y}, {x, viewMax.y}, thickness, color);
+        }
+        count = 0;
+        for (float y = startY; y <= viewMax.y && count < 400; y += spacing, ++count) {
+            DrawLine2D({viewMin.x, y}, {viewMax.x, y}, thickness, color);
+        }
+        (void)camera;
+    }
+
+    void DrawSelectionOverlay(float viewHeight) {
+        const engine::Entity selected = m_HierarchyPanel.GetSelectedEntity();
+        if (!selected.IsValid() || selected.GetScene() != m_Scene.get() ||
+            !selected.HasComponent<engine::Transform>()) {
+            return;
+        }
+        const auto& transform = selected.GetComponent<engine::Transform>();
+        const float thickness = viewHeight / 720.0f * 2.0f;
+        const glm::vec4 color{1.0f, 0.68f, 0.22f, 0.95f};
+        const float half = selected.HasComponent<engine::SpriteRenderer>() ? 0.5f : 0.04f;
+        const glm::vec2 localCorners[] = {{-half, -half}, {half, -half},
+                                          {half, half},  {-half, half}};
+        glm::vec2 corners[4];
+        for (int i = 0; i < 4; ++i) {
+            const glm::vec4 world = transform.Matrix * glm::vec4(localCorners[i], 0.0f, 1.0f);
+            corners[i] = {world.x, world.y};
+        }
+        for (int i = 0; i < 4; ++i) {
+            DrawLine2D(corners[i], corners[(i + 1) % 4], thickness, color);
+        }
+    }
+
+    void DrawGizmoOverlay(float viewHeight) {
+        if (m_PlayState != PlayState::Edit) {
+            return;
+        }
+        const engine::Entity selected = m_HierarchyPanel.GetSelectedEntity();
+        if (!selected.IsValid() || selected.GetScene() != m_Scene.get() ||
+            !selected.HasComponent<engine::Transform>()) {
+            return;
+        }
+        const auto& transform = selected.GetComponent<engine::Transform>();
+        const glm::vec2 origin{transform.Matrix[3].x, transform.Matrix[3].y};
+        const float size = std::max(viewHeight * 0.18f, 0.05f);
+        const float thickness = viewHeight / 720.0f * 2.5f;
+        const float handleSize = size * 0.12f;
+        const glm::vec4 xColor{1.0f, 0.30f, 0.30f, 1.0f};
+        const glm::vec4 yColor{0.30f, 0.95f, 0.40f, 1.0f};
+        const glm::vec4 uniformColor{0.40f, 0.65f, 1.0f, 1.0f};
+
+        switch (m_GizmoSettings.Mode) {
+        case engine::GizmoMode::Translate: {
+            DrawLine2D(origin, origin + glm::vec2(size, 0.0f), thickness, xColor);
+            DrawLine2D(origin, origin + glm::vec2(0.0f, size), thickness, yColor);
+            engine::Renderer2D::DrawQuad(origin + glm::vec2(size, 0.0f),
+                                         glm::vec2(handleSize), xColor);
+            engine::Renderer2D::DrawQuad(origin + glm::vec2(0.0f, size),
+                                         glm::vec2(handleSize), yColor);
+            break;
+        }
+        case engine::GizmoMode::Rotate: {
+            constexpr int kSegments = 48;
+            for (int i = 0; i < kSegments; ++i) {
+                const float a0 = (static_cast<float>(i) / kSegments) * glm::two_pi<float>();
+                const float a1 =
+                    (static_cast<float>(i + 1) / kSegments) * glm::two_pi<float>();
+                DrawLine2D(origin + glm::vec2(std::cos(a0), std::sin(a0)) * size,
+                           origin + glm::vec2(std::cos(a1), std::sin(a1)) * size,
+                           thickness, uniformColor);
+            }
+            engine::Renderer2D::DrawQuad(origin, glm::vec2(handleSize * 0.7f), uniformColor);
+            break;
+        }
+        case engine::GizmoMode::Scale: {
+            DrawLine2D(origin, origin + glm::vec2(size, 0.0f), thickness, xColor);
+            DrawLine2D(origin, origin + glm::vec2(0.0f, size), thickness, yColor);
+            const float box = handleSize * 1.1f;
+            engine::Renderer2D::DrawQuad(origin + glm::vec2(size, 0.0f), {box, box}, xColor);
+            engine::Renderer2D::DrawQuad(origin + glm::vec2(0.0f, size), {box, box}, yColor);
+            engine::Renderer2D::DrawQuad(origin, {box, box}, uniformColor);
+            break;
+        }
+        }
+    }
+
+    void ResetCameraView() {
+        if (!m_CameraController) {
+            return;
+        }
+        m_CameraController->Reset();
+        ENGINE_APP_INFO("Camera view reset (position 0, rotation 0, zoom 1)");
+    }
+
+    void CommitGizmoDrag() {
+        if (!m_GizmoDrag.Active && m_GizmoDragBefore.empty()) {
+            return;
+        }
+        const char* name = "Gizmo Move";
+        if (m_GizmoSettings.Mode == engine::GizmoMode::Rotate) {
+            name = "Gizmo Rotate";
+        } else if (m_GizmoSettings.Mode == engine::GizmoMode::Scale) {
+            name = "Gizmo Scale";
+        }
+        CommitHistory(name, m_GizmoDragBefore);
+        m_GizmoDragBefore.clear();
+        m_GizmoDrag.Reset();
+    }
+
+    void HandleViewportInput(bool hovered) {
+        if (m_GizmoDrag.Active && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+            CommitGizmoDrag();
+        }
+        if (m_PlayState != PlayState::Edit || !m_CameraController || !hovered ||
+            !m_ViewportValid) {
+            return;
+        }
+        engine::OrthographicCamera* camera =
+            engine::CameraSystem::GetPrimaryCamera(*m_Scene);
+        if (!camera) {
+            return;
+        }
+
+        const ImGuiIO& io = ImGui::GetIO();
+        // 滑鼠滾輪縮放視口(直接讀 ImGui IO,避免被 ImGui mouse capture 攔截)。
+        if (hovered && io.MouseWheel != 0.0f) {
+            const float zoom = m_CameraController->GetZoomLevel() - io.MouseWheel * 0.15f;
+            m_CameraController->SetZoomLevel(std::clamp(zoom, 0.1f, 20.0f));
+        }
+
+        // 中鍵拖曳平移視口。
+        if (ImGui::IsMouseDown(ImGuiMouseButton_Middle)) {
+            const glm::vec2 current = ViewportToWorld(*camera, {io.MousePos.x, io.MousePos.y});
+            const glm::vec2 previous = ViewportToWorld(
+                *camera, {io.MousePos.x - io.MouseDelta.x, io.MousePos.y - io.MouseDelta.y});
+            if (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f) {
+                m_CameraController->Pan(current - previous);
+            }
+        }
+
+        engine::Entity selected = m_HierarchyPanel.GetSelectedEntity();
+        const bool canGizmo = selected.IsValid() && selected.GetScene() == m_Scene.get() &&
+                              selected.HasComponent<engine::Transform>();
+        if (!canGizmo) {
+            CommitGizmoDrag();
+            return;
+        }
+
+        auto* transform = &selected.GetComponent<engine::Transform>();
+        glm::vec2 viewMin;
+        glm::vec2 viewMax;
+        ComputeViewBounds(*camera, viewMin, viewMax);
+        const float size = std::max((viewMax.y - viewMin.y) * 0.18f, 0.05f);
+        const glm::vec2 origin{transform->Matrix[3].x, transform->Matrix[3].y};
+        const glm::vec2 mouseWorld = ViewportToWorld(*camera, {io.MousePos.x, io.MousePos.y});
+
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            if (engine::Gizmo::BeginDrag(m_GizmoDrag, *transform, m_GizmoSettings, origin,
+                                         size, mouseWorld)) {
+                m_GizmoDragBefore = CaptureSceneString();
+            }
+        }
+
+        if (m_GizmoDrag.Active) {
+            if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+                CommitGizmoDrag();
+                return;
+            }
+            const engine::Entity parent = m_Scene->GetParent(selected);
+            glm::mat4 parentWorld{1.0f};
+            if (parent.IsValid() && parent.HasComponent<engine::Transform>()) {
+                parentWorld = parent.GetComponent<engine::Transform>().Matrix;
+            }
+            engine::Gizmo::UpdateDrag(m_GizmoDrag, *transform, m_GizmoSettings, parentWorld,
+                                      transform->Matrix, mouseWorld);
+        }
+    }
+
+    void DrawGizmoModeButton(const char* label, engine::GizmoMode mode) {
+        const bool selected = m_GizmoSettings.Mode == mode;
+        if (selected) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.25f, 0.55f, 0.90f, 1.0f));
+        }
+        if (ImGui::Button(label)) {
+            m_GizmoSettings.Mode = mode;
+        }
+        if (selected) {
+            ImGui::PopStyleColor();
+        }
+    }
+
+    void DrawPhysicsDebugOverlay(float viewHeight) {
+        if (!m_ShowPhysicsDebug || m_PlayState == PlayState::Edit) {
+            return;
+        }
+        std::vector<engine::PhysicsDebugShape> shapes;
+        engine::PhysicsSystem::GetDebugShapes(shapes);
+        const float thickness = viewHeight / 720.0f * 1.6f;
+        for (const auto& shape : shapes) {
+            const glm::vec4 color = shape.Dynamic ? glm::vec4(0.35f, 1.0f, 0.55f, 0.95f)
+                                                  : glm::vec4(0.35f, 0.8f, 1.0f, 0.85f);
+            const std::size_t count = shape.Vertices.size();
+            for (std::size_t i = 0; i < count; ++i) {
+                DrawLine2D(shape.Vertices[i], shape.Vertices[(i + 1) % count],
+                           thickness, color);
+            }
+        }
+    }
+
     void DrawViewport() {
         if (!m_Framebuffer) {
             return;
@@ -315,9 +620,13 @@ private:
         const float aspect = static_cast<float>(spec.Width) / static_cast<float>(spec.Height);
 
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-        ImGui::SetNextWindowPos(ImVec2(10.0f, 10.0f), ImGuiCond_FirstUseEver);
-        ImGui::SetNextWindowSize(ImVec2(900.0f, 500.0f), ImGuiCond_FirstUseEver);
-        ImGui::Begin("Scene Viewport", nullptr, ImGuiWindowFlags_NoScrollbar);
+        ImGui::SetNextWindowPos(ImVec2(10.0f, 70.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(900.0f, 440.0f), ImGuiCond_Always);
+        ImGui::Begin("Scene Viewport", nullptr,
+                     ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoMove |
+                         ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse |
+                         ImGuiWindowFlags_NoSavedSettings);
+        m_ViewportFocused = ImGui::IsWindowFocused();
 
         const ImVec2 available = ImGui::GetContentRegionAvail();
         ImVec2 imageSize(available.x, available.x / aspect);
@@ -331,76 +640,272 @@ private:
         // 貼圖原點在左下,ImGui 在左上,因此垂直翻轉 UV。
         ImGui::Image(textureID, imageSize, ImVec2(0.0f, 1.0f), ImVec2(1.0f, 0.0f));
 
+        if (ImGui::BeginDragDropTarget()) {
+            if (const ImGuiPayload* payload =
+                    ImGui::AcceptDragDropPayload(engine::AssetBrowserPanel::kAssetPathPayload)) {
+                const char* dropped = static_cast<const char*>(payload->Data);
+                const std::string assetPath = dropped ? dropped : "";
+                if (m_PlayState == PlayState::Edit && assetPath.ends_with(".prefab.json")) {
+                    if (engine::OrthographicCamera* camera =
+                            engine::CameraSystem::GetPrimaryCamera(*m_Scene)) {
+                        const ImVec2 mouse = ImGui::GetIO().MousePos;
+                        const glm::vec2 world = ViewportToWorld(*camera, {mouse.x, mouse.y});
+                        const std::string before = CaptureSceneString();
+                        const glm::vec3 position{world.x, world.y, 1.0f};
+                        const engine::Entity root =
+                            engine::Prefab::Instantiate(*m_Scene, assetPath, &position);
+                        if (root.IsValid()) {
+                            m_HierarchyPanel.SetSelectedEntity(root);
+                            CommitHistory("Instantiate Prefab", before);
+                        }
+                    }
+                }
+            }
+            ImGui::EndDragDropTarget();
+        }
+
+        m_ViewportMin = ImGui::GetItemRectMin();
+        m_ViewportMax = ImGui::GetItemRectMax();
+        m_ViewportValid = true;
+        const bool hovered = ImGui::IsItemHovered();
+        HandleViewportInput(hovered);
+
         ImGui::End();
         ImGui::PopStyleVar();
     }
 
+    void HandleShortcuts() {
+        if (m_PlayState != PlayState::Edit) {
+            if (m_ViewportFocused && !ImGui::IsAnyItemActive() &&
+                ImGui::IsKeyPressed(ImGuiKey_Space, false)) {
+                TogglePause();
+            }
+            return;
+        }
+        if (ImGui::IsAnyItemActive()) {
+            return;
+        }
+        const ImGuiIO& io = ImGui::GetIO();
+        if (ImGui::IsKeyPressed(ImGuiKey_R, false)) {
+            ResetCameraView();
+            return;
+        }
+        if (!io.KeyCtrl) {
+            return;
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_Z, false)) {
+            if (io.KeyShift) {
+                Redo();
+            } else {
+                Undo();
+            }
+        } else if (ImGui::IsKeyPressed(ImGuiKey_Y, false)) {
+            Redo();
+        }
+    }
+
+    void DrawSceneDialogs() {
+        if (m_OpenSaveAsPopup) {
+            m_OpenSaveAsPopup = false;
+            ImGui::OpenPopup("Save Scene As");
+        }
+        if (ImGui::BeginPopupModal("Save Scene As", nullptr,
+                                   ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::Text("Scene file path (relative to engine/)");
+            ImGui::SetNextItemWidth(360.0f);
+            ImGui::InputText("##SaveAsPath", m_SaveAsBuffer, sizeof(m_SaveAsBuffer));
+            if (ImGui::Button("Save")) {
+                const std::string path = m_SaveAsBuffer;
+                ImGui::CloseCurrentPopup();
+                ImGui::EndPopup();
+                SaveSceneAs(path);
+                return;
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel")) {
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndPopup();
+        }
+
+        if (m_OpenOpenPopup) {
+            m_OpenOpenPopup = false;
+            if (m_OpenPathBuffer[0] == '\0') {
+                std::snprintf(m_OpenPathBuffer, sizeof(m_OpenPathBuffer), "%s",
+                              kScenePath);
+            }
+            ImGui::OpenPopup("Open Scene");
+        }
+        if (ImGui::BeginPopupModal("Open Scene", nullptr,
+                                   ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::Text("Scene file path (relative to engine/)");
+            ImGui::SetNextItemWidth(360.0f);
+            ImGui::InputText("##OpenPath", m_OpenPathBuffer, sizeof(m_OpenPathBuffer));
+            std::vector<std::string> sceneFiles;
+            for (const char* dir : {".", kSceneDir}) {
+                std::error_code error;
+                for (const auto& entry :
+                     std::filesystem::directory_iterator(dir, error)) {
+                    if (!entry.is_regular_file() ||
+                        entry.path().extension() != ".json") {
+                        continue;
+                    }
+                    const std::string name = entry.path().filename().string();
+                    if (name == kPlaybackSnapshotPath) {
+                        continue;
+                    }
+                    sceneFiles.push_back(std::string(dir) + "/" + name);
+                }
+            }
+            std::sort(sceneFiles.begin(), sceneFiles.end());
+            ImGui::Separator();
+            ImGui::TextDisabled("Available scenes");
+            ImGui::BeginChild("##SceneList", ImVec2(360.0f, 140.0f), true);
+            for (const std::string& path : sceneFiles) {
+                if (ImGui::Selectable(path.c_str(), path == m_OpenPathBuffer)) {
+                    std::snprintf(m_OpenPathBuffer, sizeof(m_OpenPathBuffer), "%s",
+                                  path.c_str());
+                }
+                if (ImGui::IsItemHovered() &&
+                    ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                    const std::string loadPath = path;
+                    ImGui::CloseCurrentPopup();
+                    ImGui::EndChild();
+                    ImGui::EndPopup();
+                    LoadSceneFrom(loadPath);
+                    return;
+                }
+            }
+            ImGui::EndChild();
+            if (ImGui::Button("Load")) {
+                const std::string loadPath = m_OpenPathBuffer;
+                ImGui::CloseCurrentPopup();
+                ImGui::EndPopup();
+                LoadSceneFrom(loadPath);
+                return;
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel")) {
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndPopup();
+        }
+        if (m_OpenExportPopup) {
+            m_OpenExportPopup = false;
+            m_ExportStatus.clear();
+            ImGui::OpenPopup("Export Game");
+        }
+        if (ImGui::BeginPopupModal("Export Game", nullptr,
+                                   ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::Text("Export current scene as a standalone game folder.");
+            ImGui::TextDisabled("The folder will contain Runtime, scene.json and assets/.");
+            ImGui::SetNextItemWidth(360.0f);
+            ImGui::InputText("Output folder", m_ExportDirBuffer,
+                             sizeof(m_ExportDirBuffer));
+            ImGui::SetNextItemWidth(360.0f);
+            ImGui::InputText("Game title", m_ExportTitleBuffer,
+                             sizeof(m_ExportTitleBuffer));
+            ImGui::TextDisabled("Run: <Output folder>/Runtime --scene scene.json");
+            if (!m_ExportStatus.empty()) {
+                ImGui::Separator();
+                ImGui::TextWrapped("%s", m_ExportStatus.c_str());
+            }
+            if (ImGui::Button("Export")) {
+                const std::string outputDir = m_ExportDirBuffer;
+                const std::string title = m_ExportTitleBuffer;
+                ExportGame(outputDir, title);
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Close")) {
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndPopup();
+        }
+
+    }
+
     void DrawDebugPanel() {
-        ImGui::SetNextWindowPos(ImVec2(910.0f, 10.0f), ImGuiCond_FirstUseEver);
-        ImGui::SetNextWindowSize(ImVec2(360.0f, 360.0f), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowPos(ImVec2(910.0f, 70.0f), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(ImVec2(360.0f, 280.0f), ImGuiCond_FirstUseEver);
         ImGui::Begin("Debug");
 
-        const auto& stats = m_SceneStats;
-        const auto& textureStats = engine::ResourceManager::GetTextures().GetStats();
-        const auto& shaderStats = engine::ResourceManager::GetShaders().GetStats();
+        m_AnimationPanel.SetSelectedEntity(m_HierarchyPanel.GetSelectedEntity());
+        m_AnimationPanel.SetEditingEnabled(m_PlayState == PlayState::Edit);
+        m_TilemapPanel.SetSelectedEntity(m_HierarchyPanel.GetSelectedEntity());
+        m_TilemapPanel.SetEditingEnabled(m_PlayState == PlayState::Edit);
 
-        ImGui::Text("Entities: %u", m_Scene->GetEntityCount());
-        ImGui::Text("Quads: %u", stats.QuadCount);
-        ImGui::Text("Draw calls: %u", stats.DrawCalls);
-        ImGui::Text("Vertices: %u", stats.GetTotalVertexCount());
-        ImGui::Text("FPS: %.1f", ImGui::GetIO().Framerate);
+        if (ImGui::BeginTabBar("##ToolsTabs")) {
+            if (ImGui::BeginTabItem("Debug")) {
+                const auto& stats = m_SceneStats;
+                const auto& textureStats = engine::ResourceManager::GetTextures().GetStats();
+                const auto& shaderStats = engine::ResourceManager::GetShaders().GetStats();
 
-        ImGui::Separator();
-        if (ImGui::Button("Save Scene (F5)")) {
-            SaveScene();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Load Scene (F9)")) {
-            LoadScene();
-        }
+                ImGui::Text("Entities: %u", m_Scene->GetEntityCount());
+                ImGui::Text("Quads: %u", stats.QuadCount);
+                ImGui::Text("Draw calls: %u", stats.DrawCalls);
+                ImGui::Text("Vertices: %u", stats.GetTotalVertexCount());
+                ImGui::Text("FPS: %.1f", ImGui::GetIO().Framerate);
+                ImGui::Text("Mode: %s | Undo: %zu | Redo: %zu", PlayStateName(),
+                            m_History.GetUndoCount(), m_History.GetRedoCount());
 
-        bool vsync = engine::Application::Get().GetWindow().IsVSync();
-        if (ImGui::Checkbox("VSync", &vsync)) {
-            engine::Application::Get().GetWindow().SetVSync(vsync);
-        }
+                ImGui::Separator();
+                bool vsync = engine::Application::Get().GetWindow().IsVSync();
+                if (ImGui::Checkbox("VSync", &vsync)) {
+                    engine::Application::Get().GetWindow().SetVSync(vsync);
+                }
+                ImGui::Checkbox("Physics debug draw", &m_ShowPhysicsDebug);
 
-        ImGui::Separator();
-        ImGui::Text("Textures: %u load(s) / %u hit(s)", textureStats.Loads,
-                    textureStats.Hits);
-        ImGui::Text("Shaders: %u load(s) / %u hit(s)", shaderStats.Loads,
-                    shaderStats.Hits);
+                ImGui::Separator();
+                ImGui::Text("Textures: %u load(s) / %u hit(s)", textureStats.Loads,
+                            textureStats.Hits);
+                ImGui::Text("Shaders: %u load(s) / %u hit(s)", shaderStats.Loads,
+                            shaderStats.Hits);
 
-        ImGui::Separator();
-        ImGui::Text("Audio: %s | active: %u",
-                    engine::AudioEngine::IsInitialized() ? "ready" : "silent",
-                    engine::AudioEngine::GetActiveSoundCount());
-        float volume = engine::AudioEngine::GetMasterVolume();
-        if (ImGui::SliderFloat("Master volume", &volume, 0.0f, 1.0f)) {
-            engine::AudioEngine::SetMasterVolume(volume);
-        }
-        if (ImGui::Button("Play Click (P)")) {
-            PlayClickSound();
-        }
-        ImGui::Text("Physics2D: %s",
-                    engine::PhysicsSystem::IsInitialized() ? "ready" : "off");
-        ImGui::Text("Lua: %s | active scripts: %u",
-                    engine::ScriptSystem::IsInitialized() ? "ready" : "off",
-                    engine::ScriptSystem::GetActiveScriptCount());
-        ImGui::Text("Font: %s", m_Font ? "loaded" : "missing");
-        const auto& stats3D = engine::Renderer3D::GetStats();
-        ImGui::Text("3D: %u mesh(es) | %u draw call(s)", stats3D.MeshCount,
-                    stats3D.DrawCalls);
+                ImGui::Separator();
+                ImGui::Text("Audio: %s | engine: %u | scene sources: %u",
+                            engine::AudioEngine::IsInitialized() ? "ready" : "silent",
+                            engine::AudioEngine::GetActiveSoundCount(),
+                            engine::AudioSystem::GetActiveSourceCount(*m_Scene));
+                float volume = engine::AudioEngine::GetMasterVolume();
+                if (ImGui::SliderFloat("Master volume", &volume, 0.0f, 1.0f)) {
+                    engine::AudioEngine::SetMasterVolume(volume);
+                }
+                if (ImGui::Button("Play Click (P)")) {
+                    PlayClickSound();
+                }
+                ImGui::Text("Physics2D: %s",
+                            engine::PhysicsSystem::IsInitialized() ? "ready" : "off");
+                ImGui::Text("Lua: %s | active scripts: %u",
+                            engine::ScriptSystem::IsInitialized() ? "ready" : "off",
+                            engine::ScriptSystem::GetActiveScriptCount());
+                ImGui::Text("Font: %s", m_Font ? "loaded" : "missing");
 
-        if (m_Framebuffer) {
-            const auto& spec = m_Framebuffer->GetSpecification();
-            ImGui::Text("Framebuffer: %ux%u", spec.Width, spec.Height);
-        }
+                if (m_Framebuffer) {
+                    const auto& spec = m_Framebuffer->GetSpecification();
+                    ImGui::Text("Framebuffer: %ux%u", spec.Width, spec.Height);
+                }
 
-        const engine::OrthographicCamera* camera =
-            engine::CameraSystem::GetPrimaryCamera(*m_Scene);
-        if (camera) {
-            const glm::vec3& position = camera->GetPosition();
-            ImGui::Text("Camera: %.2f, %.2f, %.2f", position.x, position.y, position.z);
+                const engine::OrthographicCamera* camera =
+                    engine::CameraSystem::GetPrimaryCamera(*m_Scene);
+                if (camera) {
+                    const glm::vec3& position = camera->GetPosition();
+                    ImGui::Text("Camera: %.2f, %.2f, %.2f", position.x, position.y,
+                                position.z);
+                }
+                ImGui::EndTabItem();
+            }
+
+            if (ImGui::BeginTabItem("Animation")) {
+                m_AnimationPanel.DrawContents();
+                ImGui::EndTabItem();
+            }
+
+            if (ImGui::BeginTabItem("Tilemap")) {
+                m_TilemapPanel.DrawContents();
+                ImGui::EndTabItem();
+            }
+
+            ImGui::EndTabBar();
         }
 
         ImGui::End();
@@ -413,21 +918,412 @@ private:
                         engine::AudioEngine::GetActiveSoundCount());
     }
 
-    void SaveScene() {
-        engine::SceneSerializer serializer(*m_Scene);
-        if (serializer.Serialize(kScenePath)) {
-            ENGINE_APP_INFO("Scene saved to {} ({} entities)", kScenePath,
-                            m_Scene->GetEntityCount());
+    const char* PlayStateName() const {
+        switch (m_PlayState) {
+        case PlayState::Playing:
+            return "PLAY";
+        case PlayState::Paused:
+            return "PAUSED";
+        default:
+            return "EDIT";
         }
     }
 
-    void LoadScene() {
+    void DrawMenuBar() {
+        if (!ImGui::BeginMainMenuBar()) {
+            return;
+        }
+
+        if (ImGui::BeginMenu("File")) {
+            if (ImGui::MenuItem("New Scene")) {
+                NewScene();
+            }
+            if (ImGui::MenuItem("Open Scene...")) {
+                m_OpenOpenPopup = true;
+            }
+            if (ImGui::BeginMenu("Recent Scenes", !m_RecentScenes.empty())) {
+                for (const std::string& path : m_RecentScenes) {
+                    if (ImGui::MenuItem(path.c_str())) {
+                        LoadSceneFrom(path);
+                    }
+                }
+                ImGui::EndMenu();
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Save Scene", "F5")) {
+                SaveScene();
+            }
+            if (ImGui::MenuItem("Save Scene As...")) {
+                OpenSaveAsPopup();
+            }
+            if (ImGui::MenuItem("Reload Scene", "F9", false,
+                                !m_CurrentScenePath.empty())) {
+                LoadScene();
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Export Game...", nullptr,
+                                false, m_PlayState == PlayState::Edit)) {
+                m_OpenExportPopup = true;
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Exit", "ESC")) {
+                engine::Application::Get().Close();
+            }
+            ImGui::EndMenu();
+        }
+
+        if (ImGui::BeginMenu("Edit")) {
+            const bool canEdit = m_PlayState == PlayState::Edit;
+            if (ImGui::MenuItem("Undo", "Ctrl+Z", false,
+                                canEdit && m_History.CanUndo())) {
+                Undo();
+            }
+            if (ImGui::MenuItem("Redo", "Ctrl+Y", false,
+                                canEdit && m_History.CanRedo())) {
+                Redo();
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Delete Selected Entity", "Delete")) {
+                m_HierarchyPanel.DeleteSelected();
+            }
+            ImGui::EndMenu();
+        }
+
+        if (ImGui::BeginMenu("Play")) {
+            if (ImGui::MenuItem("Play", nullptr, m_PlayState == PlayState::Playing,
+                                m_PlayState == PlayState::Edit)) {
+                StartPlay();
+            }
+            if (ImGui::MenuItem("Pause/Resume", nullptr, m_PlayState == PlayState::Paused,
+                                m_PlayState != PlayState::Edit)) {
+                TogglePause();
+            }
+            if (ImGui::MenuItem("Stop", nullptr, false, m_PlayState != PlayState::Edit)) {
+                StopPlay();
+            }
+            ImGui::EndMenu();
+        }
+
+        if (ImGui::BeginMenu("View")) {
+            ImGui::MenuItem("Hierarchy + Inspector", nullptr, &m_ShowHierarchy);
+            ImGui::MenuItem("Debug", nullptr, &m_ShowDebug);
+            ImGui::MenuItem("Assets", nullptr, &m_ShowAssets);
+            ImGui::MenuItem("Console", nullptr, &m_ShowConsole);
+            ImGui::MenuItem("Physics Debug", nullptr, &m_ShowPhysicsDebug);
+            ImGui::Separator();
+            if (ImGui::MenuItem("Reset View", "R")) {
+                ResetCameraView();
+            }
+            ImGui::EndMenu();
+        }
+
+        if (ImGui::BeginMenu("Help")) {
+            if (ImGui::MenuItem("About Sandbox")) {
+                m_ShowAbout = true;
+            }
+            ImGui::EndMenu();
+        }
+
+        ImGui::EndMainMenuBar();
+    }
+
+    void DrawToolbar() {
+        ImGui::SetNextWindowPos(ImVec2(0.0f, ImGui::GetFrameHeight()));
+        ImGui::SetNextWindowSize(
+            ImVec2(ImGui::GetIO().DisplaySize.x, 42.0f));
+        const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar |
+                                       ImGuiWindowFlags_NoResize |
+                                       ImGuiWindowFlags_NoMove |
+                                       ImGuiWindowFlags_NoScrollbar |
+                                       ImGuiWindowFlags_NoSavedSettings;
+        ImGui::Begin("##Toolbar", nullptr, flags);
+
+        if (m_PlayState == PlayState::Edit) {
+            if (ImGui::Button("Play")) {
+                StartPlay();
+            }
+        } else {
+            if (ImGui::Button(m_PlayState == PlayState::Playing ? "Pause" : "Resume")) {
+                TogglePause();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Stop")) {
+                StopPlay();
+            }
+        }
+
+        ImGui::SameLine();
+        ImGui::Text("|");
+        ImGui::SameLine();
+        if (ImGui::Button("Save")) {
+            SaveScene();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Load")) {
+            m_OpenOpenPopup = true;
+        }
+
+        ImGui::SameLine();
+        ImGui::Text("|");
+        ImGui::SameLine();
+        ImGui::TextDisabled("Add:");
+        ImGui::SameLine();
+        if (ImGui::Button("Empty")) {
+            AddEmptyEntity();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Sprite")) {
+            AddSpriteEntity();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Camera")) {
+            AddCameraEntity();
+        }
+
+        ImGui::SameLine();
+        ImGui::Text("|");
+        ImGui::SameLine();
+        ImGui::TextDisabled("Gizmo:");
+        ImGui::SameLine();
+        DrawGizmoModeButton("Move", engine::GizmoMode::Translate);
+        ImGui::SameLine();
+        DrawGizmoModeButton("Rotate", engine::GizmoMode::Rotate);
+        ImGui::SameLine();
+        DrawGizmoModeButton("Scale", engine::GizmoMode::Scale);
+        ImGui::SameLine();
+        ImGui::Checkbox("Grid", &m_ShowGrid);
+        ImGui::SameLine();
+        ImGui::Checkbox("Snap", &m_GizmoSettings.Snap);
+
+        const ImVec4 color = m_PlayState == PlayState::Playing
+                                 ? ImVec4(0.35f, 0.95f, 0.45f, 1.0f)
+                                 : (m_PlayState == PlayState::Paused
+                                        ? ImVec4(1.0f, 0.82f, 0.35f, 1.0f)
+                                        : ImVec4(0.65f, 0.70f, 0.78f, 1.0f));
+        const std::string sceneLabel =
+            m_CurrentScenePath.empty()
+                ? std::string("Untitled")
+                : std::filesystem::path(m_CurrentScenePath).filename().string();
+        ImGui::SameLine(ImGui::GetWindowWidth() - 280.0f);
+        ImGui::TextColored(color, "%s%s | %s", sceneLabel.c_str(),
+                           m_Dirty ? "*" : "", PlayStateName());
+
+        ImGui::End();
+    }
+
+    void StartPlay() {
+        if (m_PlayState != PlayState::Edit) {
+            return;
+        }
+
+        engine::SceneSerializer serializer(*m_Scene);
+        if (!serializer.Serialize(kPlaybackSnapshotPath)) {
+            ENGINE_APP_WARN("Failed to create playback snapshot");
+            return;
+        }
+
+        PruneInvalidMovers();
+        EnsureCameraController();
+        m_DirtyBeforePlay = m_Dirty;
+        m_HasSnapshot = true;
+        m_PlayState = PlayState::Playing;
+        engine::AudioSystem::PlayScene(*m_Scene);
+        ENGINE_APP_INFO("Play started (snapshot saved, {} movers, {} audio sources)",
+                        m_Movers.size(), engine::AudioSystem::GetActiveSourceCount(*m_Scene));
+    }
+
+    void TogglePause() {
+        if (m_PlayState == PlayState::Playing) {
+            m_PlayState = PlayState::Paused;
+            ENGINE_APP_INFO("Play paused");
+        } else if (m_PlayState == PlayState::Paused) {
+            m_PlayState = PlayState::Playing;
+            ENGINE_APP_INFO("Play resumed");
+        }
+    }
+
+    void StopPlay(bool restoreSnapshot = true) {
+        if (m_PlayState == PlayState::Edit) {
+            return;
+        }
+
+        engine::AudioSystem::StopScene(*m_Scene);
+        m_PlayState = PlayState::Edit;
+        if (restoreSnapshot && m_HasSnapshot) {
+            LoadSceneFrom(kPlaybackSnapshotPath, false);
+            m_Dirty = m_DirtyBeforePlay;
+        }
+        m_HasSnapshot = false;
+
+        std::error_code error;
+        std::filesystem::remove(kPlaybackSnapshotPath, error);
+        ENGINE_APP_INFO("Play stopped");
+    }
+
+    std::string CaptureSceneString() const {
+        engine::SceneSerializer serializer(*m_Scene);
+        std::string text;
+        serializer.SerializeToString(text);
+        return text;
+    }
+
+    void CommitHistory(const std::string& name, const std::string& before) {
+        if (before.empty()) {
+            return;
+        }
+        const std::string after = CaptureSceneString();
+        if (after.empty() || after == before) {
+            return;
+        }
+        m_History.Push(name, before, after);
+        m_Dirty = true;
+    }
+
+    void Undo() {
+        if (m_PlayState != PlayState::Edit || !m_History.CanUndo()) {
+            return;
+        }
+        const std::string name = m_History.GetUndoName();
+        std::string state;
+        if (!m_History.Undo(state)) {
+            return;
+        }
+        if (ApplySceneSnapshot(state)) {
+            m_Dirty = true;
+            ENGINE_APP_INFO("Undo: {}", name);
+        }
+    }
+
+    void Redo() {
+        if (m_PlayState != PlayState::Edit || !m_History.CanRedo()) {
+            return;
+        }
+        const std::string name = m_History.GetRedoName();
+        std::string state;
+        if (!m_History.Redo(state)) {
+            return;
+        }
+        if (ApplySceneSnapshot(state)) {
+            m_Dirty = true;
+            ENGINE_APP_INFO("Redo: {}", name);
+        }
+    }
+
+    bool ApplySceneSnapshot(const std::string& state) {
+        engine::AudioSystem::StopScene(*m_Scene);
         m_CameraController.reset();
         m_Movers.clear();
 
         engine::SceneSerializer serializer(*m_Scene);
-        if (!serializer.Deserialize(kScenePath)) {
-            ENGINE_APP_WARN("Failed to load {}", kScenePath);
+        if (!serializer.DeserializeFromString(state)) {
+            ENGINE_APP_WARN("Failed to restore scene snapshot");
+            RebindSceneState();
+            return false;
+        }
+
+        engine::PhysicsSystem::Shutdown();
+        engine::PhysicsSystem::Init();
+        engine::ScriptSystem::Shutdown();
+        engine::ScriptSystem::Init();
+
+        m_GizmoDrag.Reset();
+        m_GizmoDragBefore.clear();
+        m_HierarchyPanel.ResetInteractionState();
+        m_HierarchyPanel.ClearSelection();
+        m_AnimationPanel.ResetInteractionState();
+        m_TilemapPanel.ResetInteractionState();
+        RebindSceneState();
+        return true;
+    }
+
+    void AddRecentScene(const std::string& path) {
+        if (path.empty() || path == kPlaybackSnapshotPath) {
+            return;
+        }
+        std::erase(m_RecentScenes, path);
+        m_RecentScenes.insert(m_RecentScenes.begin(), path);
+        if (m_RecentScenes.size() > 8) {
+            m_RecentScenes.resize(8);
+        }
+    }
+
+    void OpenSaveAsPopup() {
+        if (m_CurrentScenePath.empty()) {
+            std::snprintf(m_SaveAsBuffer, sizeof(m_SaveAsBuffer), "%s/scene.json",
+                          kSceneDir);
+        } else {
+            std::snprintf(m_SaveAsBuffer, sizeof(m_SaveAsBuffer), "%s",
+                          m_CurrentScenePath.c_str());
+        }
+        m_OpenSaveAsPopup = true;
+    }
+
+    void ExportGame(const std::string& outputDir, const std::string& title) {
+        engine::ExportOptions options;
+        options.OutputDir = outputDir.empty() ? "export/Game" : outputDir;
+        options.Title = title.empty() ? "My Game" : title;
+        const engine::ExportResult result =
+            engine::GameExporter::Export(*m_Scene, options);
+        if (result.Success) {
+            m_ExportStatus = "Exported to " + options.OutputDir + " (" +
+                             std::to_string(result.Files.size()) + " files, " +
+                             std::to_string(result.AssetCount) + " assets)";
+            ENGINE_APP_INFO("{}", m_ExportStatus);
+        } else {
+            m_ExportStatus = "Export failed: " + result.Message;
+            ENGINE_APP_ERROR("{}", m_ExportStatus);
+        }
+    }
+
+    void SaveScene() {
+        if (m_CurrentScenePath.empty()) {
+            OpenSaveAsPopup();
+            return;
+        }
+        SaveSceneAs(m_CurrentScenePath);
+    }
+
+    bool SaveSceneAs(const std::string& path) {
+        if (path.empty()) {
+            return false;
+        }
+        const std::filesystem::path filePath(path);
+        if (filePath.has_parent_path()) {
+            std::error_code error;
+            std::filesystem::create_directories(filePath.parent_path(), error);
+        }
+        engine::SceneSerializer serializer(*m_Scene);
+        if (!serializer.Serialize(path)) {
+            ENGINE_APP_WARN("Failed to save scene to {}", path);
+            return false;
+        }
+        m_CurrentScenePath = path;
+        m_Dirty = false;
+        AddRecentScene(path);
+        ENGINE_APP_INFO("Scene saved to {} ({} entities)", path,
+                        m_Scene->GetEntityCount());
+        return true;
+    }
+
+    void LoadScene() {
+        if (m_CurrentScenePath.empty()) {
+            m_OpenOpenPopup = true;
+            return;
+        }
+        LoadSceneFrom(m_CurrentScenePath);
+    }
+
+    void LoadSceneFrom(const std::string& path, bool asDocument = true) {
+        if (m_PlayState != PlayState::Edit) {
+            StopPlay(false);
+        }
+        engine::AudioSystem::StopScene(*m_Scene);
+        m_CameraController.reset();
+        m_Movers.clear();
+
+        engine::SceneSerializer serializer(*m_Scene);
+        if (!serializer.Deserialize(path)) {
+            ENGINE_APP_WARN("Failed to load {}", path);
             RebindSceneState();
             return;
         }
@@ -438,10 +1334,116 @@ private:
         engine::ScriptSystem::Shutdown();
         engine::ScriptSystem::Init();
 
+        m_GizmoDrag.Reset();
+        m_GizmoDragBefore.clear();
+        m_HierarchyPanel.ResetInteractionState();
         m_HierarchyPanel.SetScene(m_Scene.get());
+        m_AnimationPanel.ResetInteractionState();
+        m_TilemapPanel.ResetInteractionState();
         RebindSceneState();
-        ENGINE_APP_INFO("Scene loaded from {} ({} entities)", kScenePath,
+        if (asDocument) {
+            m_CurrentScenePath = path;
+            m_Dirty = false;
+            m_History.Clear();
+            AddRecentScene(path);
+        }
+        ENGINE_APP_INFO("Scene loaded from {} ({} entities)", path,
                         m_Scene->GetEntityCount());
+    }
+
+    void NewScene() {
+        StopPlay(false);
+        engine::AudioSystem::StopScene(*m_Scene);
+        m_History.Clear();
+        m_Dirty = true;
+        m_CurrentScenePath.clear();
+        m_HierarchyPanel.ClearSelection();
+        m_HierarchyPanel.ResetInteractionState();
+        m_AnimationPanel.ResetInteractionState();
+        m_TilemapPanel.ResetInteractionState();
+        m_CameraController.reset();
+        m_Movers.clear();
+
+        engine::PhysicsSystem::Shutdown();
+        engine::ScriptSystem::Shutdown();
+
+        m_Scene = engine::MakeScope<engine::Scene>();
+        const float aspect = 1280.0f / 720.0f;
+        engine::Entity cameraEntity = m_Scene->CreateEntity("Camera");
+        auto& cameraComponent = cameraEntity.AddComponent<engine::CameraComponent>();
+        cameraComponent.Camera =
+            engine::MakeRef<engine::OrthographicCamera>(-aspect, aspect, -1.0f, 1.0f);
+        cameraComponent.Primary = true;
+        cameraEntity.AddComponent<engine::AudioListener>();
+
+        engine::PhysicsSystem::Init();
+        engine::ScriptSystem::Init();
+        m_HierarchyPanel.SetScene(m_Scene.get());
+        m_AnimationPanel.SetScene(m_Scene.get());
+        m_TilemapPanel.SetScene(m_Scene.get());
+        RebindSceneState();
+        ENGINE_APP_INFO("New empty scene created");
+    }
+
+    void AddEmptyEntity() {
+        const std::string before = CaptureSceneString();
+        engine::Entity entity = m_Scene->CreateEntity("Entity");
+        entity.AddComponent<engine::Transform>();
+        m_HierarchyPanel.SetSelectedEntity(entity);
+        CommitHistory("Add Entity", before);
+        ENGINE_APP_INFO("Added empty entity");
+    }
+
+    void AddSpriteEntity() {
+        const std::string before = CaptureSceneString();
+        engine::Entity entity = m_Scene->CreateEntity("SpriteEntity");
+        auto& transform = entity.AddComponent<engine::Transform>();
+        transform.Position = {0.0f, 0.0f, 1.0f};
+        transform.Scale = {0.2f, 0.2f};
+        auto& sprite = entity.AddComponent<engine::SpriteRenderer>();
+        sprite.Texture = m_Texture;
+        m_HierarchyPanel.SetSelectedEntity(entity);
+        CommitHistory("Add Sprite", before);
+        ENGINE_APP_INFO("Added sprite entity");
+    }
+
+    void AddCameraEntity() {
+        const std::string before = CaptureSceneString();
+        engine::Entity entity = m_Scene->CreateEntity("Camera");
+        entity.AddComponent<engine::Transform>();
+        auto& cameraComponent = entity.AddComponent<engine::CameraComponent>();
+        const float aspect = 1280.0f / 720.0f;
+        cameraComponent.Camera =
+            engine::MakeRef<engine::OrthographicCamera>(-aspect, aspect, -1.0f, 1.0f);
+        cameraComponent.Primary =
+            engine::CameraSystem::GetPrimaryCamera(*m_Scene) == nullptr;
+        if (!engine::CameraSystem::GetPrimaryCamera(*m_Scene)) {
+            entity.AddComponent<engine::AudioListener>();
+        }
+        m_HierarchyPanel.SetSelectedEntity(entity);
+        CommitHistory("Add Camera", before);
+        ENGINE_APP_INFO("Added camera entity");
+    }
+
+    void PruneInvalidMovers() {
+        std::erase_if(m_Movers, [](const Mover& mover) {
+            return !mover.Entity.IsValid() ||
+                   !mover.Entity.HasComponent<engine::Transform>();
+        });
+    }
+
+    // 編輯器可能在執行期刪除或更換主相機,確保 controller 不持有失效參考。
+    void EnsureCameraController() {
+        engine::OrthographicCamera* camera =
+            engine::CameraSystem::GetPrimaryCamera(*m_Scene);
+        if (!camera) {
+            m_CameraController.reset();
+            return;
+        }
+        if (!m_CameraController || &m_CameraController->GetCamera() != camera) {
+            m_CameraController = engine::MakeScope<engine::CameraController>(
+                *camera, 1280.0f / 720.0f, false);
+        }
     }
 
     // 重建相機 controller 與動態 Sprite 的執行期狀態(載入場景後呼叫)。
@@ -456,7 +1458,7 @@ private:
         }
 
         m_CameraController = engine::MakeScope<engine::CameraController>(
-            *camera, 1280.0f / 720.0f, true);
+            *camera, 1280.0f / 720.0f, false);
 
         int index = 0;
         for (auto [handle, tag, transform] :
@@ -478,6 +1480,111 @@ private:
             m_Movers.push_back(mover);
             ++index;
         }
+    }
+
+    void CreateAnimationDemo() {
+        const engine::Handle<engine::Texture2D> sheet =
+            engine::ResourceManager::LoadTexture("textures/hero_sheet.png");
+
+        engine::Entity hero = m_Scene->CreateEntity("AnimatedHero");
+        auto& transform = hero.AddComponent<engine::Transform>();
+        transform.Position = {0.85f, 0.42f, 1.0f};
+        transform.Scale = {0.3f, 0.3f};
+
+        auto& sprite = hero.AddComponent<engine::SpriteRenderer>();
+        sprite.Texture = sheet;
+        sprite.Columns = 4;
+        sprite.Rows = 2;
+
+        auto& animator = hero.AddComponent<engine::Animator>();
+        animator.Clips.clear();
+        animator.Clips.push_back(engine::AnimationClip{
+            .Name = "Idle", .FirstFrame = 0, .FrameCount = 2, .FramesPerSecond = 4.0f,
+            .Loop = true});
+        animator.Clips.push_back(engine::AnimationClip{
+            .Name = "Walk", .FirstFrame = 0, .FrameCount = 4, .FramesPerSecond = 9.0f,
+            .Loop = true});
+        animator.Clips.push_back(engine::AnimationClip{
+            .Name = "Attack", .FirstFrame = 4, .FrameCount = 4, .FramesPerSecond = 12.0f,
+            .Loop = false});
+        animator.CurrentClip = 1;
+        animator.CurrentFrame = 0;
+        engine::AnimationSystem::ApplyFrame(sprite, animator);
+
+        ENGINE_APP_INFO("Animation demo: hero_sheet.png (4x2), 3 clips");
+    }
+
+    void CreateAudioDemo() {
+        engine::Entity entity = m_Scene->CreateEntity("AudioSource");
+        auto& transform = entity.AddComponent<engine::Transform>();
+        transform.Position = {-0.78f, -0.52f, 1.0f};
+        transform.Scale = {0.12f, 0.12f};
+
+        auto& sprite = entity.AddComponent<engine::SpriteRenderer>();
+        sprite.Texture = m_Texture;
+        sprite.Color = {1.0f, 0.82f, 0.35f, 1.0f};
+
+        auto& audio = entity.AddComponent<engine::AudioSource>();
+        audio.ClipPath = "sounds/click.wav";
+        audio.Volume = 0.55f;
+        audio.Loop = false;
+        audio.PlayOnAwake = true;
+        ENGINE_APP_INFO("Audio demo: sounds/click.wav on Play");
+    }
+
+    void CreatePlayerDemo() {
+        const engine::Handle<engine::Texture2D> sheet =
+            engine::ResourceManager::LoadTexture("textures/hero_sheet.png");
+
+        engine::Entity player = m_Scene->CreateEntity("Player");
+        auto& transform = player.AddComponent<engine::Transform>();
+        transform.Position = {0.55f, -0.45f, 1.0f};
+        transform.Scale = {0.3f, 0.3f};
+
+        auto& sprite = player.AddComponent<engine::SpriteRenderer>();
+        sprite.Texture = sheet;
+        sprite.Columns = 4;
+        sprite.Rows = 2;
+
+        auto& animator = player.AddComponent<engine::Animator>();
+        animator.Clips.clear();
+        animator.Clips.push_back(engine::AnimationClip{
+            .Name = "Idle", .FirstFrame = 0, .FrameCount = 2, .FramesPerSecond = 4.0f,
+            .Loop = true});
+        animator.Clips.push_back(engine::AnimationClip{
+            .Name = "Walk", .FirstFrame = 0, .FrameCount = 4, .FramesPerSecond = 9.0f,
+            .Loop = true});
+        animator.CurrentClip = 0;
+        animator.CurrentFrame = 0;
+        engine::AnimationSystem::ApplyFrame(sprite, animator);
+
+        auto& script = player.AddComponent<engine::ScriptComponent>();
+        script.ScriptPath = "scripts/player_controller.lua";
+        ENGINE_APP_INFO("Player demo: move with A/D or Left/Right in Play mode");
+    }
+
+    void CreateTilemapDemo() {
+        engine::Entity entity = m_Scene->CreateEntity("Tilemap");
+        auto& transform = entity.AddComponent<engine::Transform>();
+        transform.Position = {0.0f, -0.92f, 0.5f};
+
+        auto& tilemap = entity.AddComponent<engine::Tilemap>();
+        tilemap.Width = 16;
+        tilemap.Height = 2;
+        tilemap.TileSize = 0.12f;
+        tilemap.TexturePath = "textures/tileset.png";
+        tilemap.Texture = engine::ResourceManager::LoadTexture(tilemap.TexturePath);
+        tilemap.Columns = 4;
+        tilemap.Rows = 1;
+        tilemap.Tiles.assign(static_cast<std::size_t>(tilemap.Width * tilemap.Height), -1);
+        for (int column = 0; column < tilemap.Width; ++column) {
+            const int bottom = tilemap.Width + column;
+            tilemap.Tiles[static_cast<std::size_t>(bottom)] = 0; // grass
+            if (column >= 3 && column <= 6) {
+                tilemap.Tiles[static_cast<std::size_t>(column)] = 2; // stone ledges
+            }
+        }
+        ENGINE_APP_INFO("Tilemap demo: {} x {} tiles", tilemap.Width, tilemap.Height);
     }
 
     void CreatePhysicsDemo() {
@@ -558,16 +1665,16 @@ private:
         cameraComponent.Camera =
             engine::MakeRef<engine::OrthographicCamera>(-aspect, aspect, -1.0f, 1.0f);
         cameraComponent.Primary = true;
+        cameraEntity.AddComponent<engine::AudioListener>();
 
         m_CameraController = engine::MakeScope<engine::CameraController>(
-            *cameraComponent.Camera, aspect, true);
+            *cameraComponent.Camera, aspect, false);
 
-        CreateGrid();
-        CreateMovers();
-        CreatePhysicsDemo();
-        CreateScriptedDemo();
-
+        // 預設啟動為空白場景:只保留必要的 Camera(與 AudioListener)。
+        // 示範用建立函式(CreateGrid/CreateMovers/Create*Demo)保留在類別中,
+        // 需要時可再呼叫。
         m_HierarchyPanel.SetScene(m_Scene.get());
+        ENGINE_APP_INFO("Empty startup scene created (Camera only)");
     }
 
     void CreateGrid() {
@@ -636,14 +1743,46 @@ private:
 
     engine::Scope<engine::Scene> m_Scene;
     engine::Ref<engine::Font> m_Font;
-    engine::Ref<engine::Mesh> m_Cube;
-    engine::Ref<engine::Mesh> m_Sphere;
-    engine::PerspectiveCamera m_Camera3D;
     engine::SceneHierarchyPanel m_HierarchyPanel;
+    engine::AnimationPanel m_AnimationPanel;
+    engine::TilemapPanel m_TilemapPanel;
+    engine::AssetBrowserPanel m_AssetBrowser;
+    engine::ConsolePanel m_Console;
     engine::Scope<engine::CameraController> m_CameraController;
     engine::Ref<engine::Framebuffer> m_Framebuffer;
     engine::Handle<engine::Texture2D> m_Texture;
     std::vector<Mover> m_Movers;
+
+    engine::GizmoSettings m_GizmoSettings;
+    engine::GizmoDragState m_GizmoDrag;
+    std::string m_GizmoDragBefore;
+    engine::EditorHistory m_History;
+    std::string m_CurrentScenePath;
+    bool m_Dirty = false;
+    bool m_DirtyBeforePlay = false;
+    std::vector<std::string> m_RecentScenes;
+    bool m_OpenOpenPopup = false;
+    bool m_OpenSaveAsPopup = false;
+    bool m_OpenExportPopup = false;
+    char m_ExportDirBuffer[256] = "export/Game";
+    char m_ExportTitleBuffer[128] = "My Game";
+    std::string m_ExportStatus;
+    char m_OpenPathBuffer[256] = "scene.json";
+    char m_SaveAsBuffer[256] = "scenes/scene.json";
+    bool m_ShowGrid = true;
+    bool m_ShowPhysicsDebug = true;
+    bool m_ViewportFocused = false;
+    ImVec2 m_ViewportMin{0.0f, 0.0f};
+    ImVec2 m_ViewportMax{0.0f, 0.0f};
+    bool m_ViewportValid = false;
+
+    PlayState m_PlayState = PlayState::Edit;
+    bool m_HasSnapshot = false;
+    bool m_ShowHierarchy = true;
+    bool m_ShowDebug = true;
+    bool m_ShowAssets = true;
+    bool m_ShowConsole = true;
+    bool m_ShowAbout = false;
 
     float m_Elapsed = 0.0f;
     float m_LogAccumulator = 0.0f;
@@ -672,7 +1811,7 @@ public:
 
 engine::Scope<engine::Application> engine::CreateApplication() {
     auto app = engine::MakeScope<engine::Application>(
-        engine::WindowDesc{.Title = "Sandbox - M15", .Width = 1280, .Height = 720});
+        engine::WindowDesc{.Title = "Sandbox - M25", .Width = 1280, .Height = 720});
 
     app->EnableImGui();
     app->PushLayer(engine::MakeScope<EscapeWatchLayer>());

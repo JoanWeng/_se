@@ -5,9 +5,12 @@
 #include <engine/resource/Handle.h>
 #include <engine/renderer/Texture2D.h>
 
+#include <entt/entt.hpp>
+
 #include <glm/glm.hpp>
 
 #include <string>
+#include <vector>
 
 namespace engine {
 
@@ -19,7 +22,7 @@ struct ID {
     UUID Value;
 };
 
-// Rotation 單位為弧度;Matrix 由 TransformSystem 每幀計算。
+// Rotation 為 2D Z 軸弧度;Matrix 由 TransformSystem 每幀計算。
 struct Transform {
     glm::vec3 Position{0.0f};
     float Rotation = 0.0f;
@@ -34,6 +37,10 @@ struct SpriteRenderer {
     glm::vec4 Color{1.0f};
     Handle<Texture2D> Texture;
     float TilingFactor = 1.0f;
+    // Spritesheet 切格;TexCoords 由 Animator/AnimationSystem 依目前 frame 更新。
+    int Columns = 1;
+    int Rows = 1;
+    glm::vec4 TexCoords{0.0f, 0.0f, 1.0f, 1.0f};
 };
 
 struct CameraComponent {
@@ -66,11 +73,71 @@ struct BoxCollider2D {
     float Restitution = 0.1f;
 };
 
+// Parent 建立 Entity 階層;Value 供序列化,Handle 供執行期快速查詢。
+struct Parent {
+    UUID Value{};
+    entt::entity Handle{entt::null};
+};
+
 // ScriptPath 指向 assets/scripts 下的 Lua 檔;RuntimeRef 由 ScriptSystem 管理。
 struct ScriptComponent {
     std::string ScriptPath;
     bool Started = false;
     int RuntimeRef = -1;
+};
+
+// 標記此 Entity 是由 Prefab 實例化而來,記錄來源檔以便重新載入/覆寫。
+struct PrefabInstance {
+    std::string PrefabPath;
+};
+
+// Animator 的單一動畫片段;Frame 以 SpriteRenderer 的 spritesheet 全域索引表示。
+struct AnimationClip {
+    std::string Name{"Idle"};
+    int FirstFrame = 0;
+    int FrameCount = 1;
+    float FramesPerSecond = 8.0f;
+    bool Loop = true;
+};
+
+// 依時間推進 CurrentFrame,AnimationSystem 會同步寫回 SpriteRenderer.TexCoords。
+struct Animator {
+    std::vector<AnimationClip> Clips{AnimationClip{}};
+    int CurrentClip = 0;
+    int CurrentFrame = 0;
+    float Time = 0.0f;
+    bool Playing = true;
+};
+
+// AudioSource:進入 Play 時依設定播放音效;RuntimeSoundID 不參與序列化。
+struct AudioSource {
+    std::string ClipPath;
+    float Volume = 1.0f;
+    bool Loop = false;
+    bool PlayOnAwake = true;
+    bool Started = false;
+    u32 RuntimeSoundID = 0;
+};
+
+// AudioListener:場景中 Primary 的 listener 會調整所有 AudioSource 音量。
+struct AudioListener {
+    bool Primary = true;
+    float Volume = 1.0f;
+};
+
+// Tilemap:寬高以格數計,Tiles 為 row-major 的圖磚索引(-1 表示空白)。
+// Texture/Columns/Rows 描述圖磚來源 atlas;RuntimeBody 由 PhysicsSystem 建立。
+struct Tilemap {
+    int Width = 16;
+    int Height = 8;
+    float TileSize = 0.5f;
+    std::string TexturePath;
+    Handle<Texture2D> Texture;
+    int Columns = 1;
+    int Rows = 1;
+    glm::vec4 Color{1.0f};
+    std::vector<int> Tiles;
+    void* RuntimeBody = nullptr;
 };
 
 } // namespace engine

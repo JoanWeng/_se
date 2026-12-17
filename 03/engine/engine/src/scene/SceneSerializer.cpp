@@ -7,10 +7,15 @@
 #include <engine/scene/Components.h>
 #include <engine/scene/Entity.h>
 #include <engine/scene/Scene.h>
+#include <engine/scene/systems/AnimationSystem.h>
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace engine {
 
@@ -57,6 +62,18 @@ glm::vec4 Vec4FromJson(const json& value, const glm::vec4& fallback) {
 SceneSerializer::SceneSerializer(Scene& scene) : m_Scene(scene) {}
 
 bool SceneSerializer::Serialize(const std::string& filePath) const {
+    std::string text;
+    if (!SerializeToString(text)) {
+        return false;
+    }
+    const bool written = FileSystem::WriteTextFile(filePath, text);
+    if (!written) {
+        ENGINE_CORE_ERROR("Failed to serialize scene to '{}'", filePath);
+    }
+    return written;
+}
+
+bool SceneSerializer::SerializeToString(std::string& outText) const {
     json root;
     root["version"] = 1;
 
@@ -81,13 +98,57 @@ bool SceneSerializer::Serialize(const std::string& filePath) const {
             entry["transform"] = std::move(jsonTransform);
         }
 
+        if (entity.HasComponent<Parent>()) {
+            const Entity parent = m_Scene.GetParent(entity);
+            if (parent.IsValid() && parent.HasComponent<ID>()) {
+                entry["parent"] = parent.GetComponent<ID>().Value.ToString();
+            }
+        }
+
         if (entity.HasComponent<SpriteRenderer>()) {
             const auto& sprite = entity.GetComponent<SpriteRenderer>();
             json jsonSprite;
             jsonSprite["color"] = ToJson(sprite.Color);
             jsonSprite["tiling"] = sprite.TilingFactor;
+            jsonSprite["columns"] = sprite.Columns;
+            jsonSprite["rows"] = sprite.Rows;
             jsonSprite["texture"] = ResourceManager::GetTexturePath(sprite.Texture);
             entry["sprite"] = std::move(jsonSprite);
+        }
+
+        if (entity.HasComponent<Animator>()) {
+            const auto& animator = entity.GetComponent<Animator>();
+            json jsonAnimator;
+            json clips = json::array();
+            for (const AnimationClip& clip : animator.Clips) {
+                clips.push_back(json{{"name", clip.Name},
+                                     {"firstFrame", clip.FirstFrame},
+                                     {"frameCount", clip.FrameCount},
+                                     {"fps", clip.FramesPerSecond},
+                                     {"loop", clip.Loop}});
+            }
+            jsonAnimator["clips"] = std::move(clips);
+            jsonAnimator["currentClip"] = animator.CurrentClip;
+            jsonAnimator["currentFrame"] = animator.CurrentFrame;
+            jsonAnimator["time"] = animator.Time;
+            jsonAnimator["playing"] = animator.Playing;
+            entry["animator"] = std::move(jsonAnimator);
+        }
+
+        if (entity.HasComponent<Tilemap>()) {
+            const auto& tilemap = entity.GetComponent<Tilemap>();
+            json jsonTilemap;
+            jsonTilemap["width"] = tilemap.Width;
+            jsonTilemap["height"] = tilemap.Height;
+            jsonTilemap["tileSize"] = tilemap.TileSize;
+            jsonTilemap["texture"] = tilemap.Texture.IsValid()
+                                         ? ResourceManager::GetTexturePath(tilemap.Texture)
+                                         : tilemap.TexturePath;
+            jsonTilemap["columns"] = tilemap.Columns;
+            jsonTilemap["rows"] = tilemap.Rows;
+            jsonTilemap["color"] = ToJson(tilemap.Color);
+            jsonTilemap["tiles"] = tilemap.Tiles;
+            entry["tilemap"] = std::move(jsonTilemap);
         }
 
         if (entity.HasComponent<CameraComponent>()) {
@@ -135,20 +196,45 @@ bool SceneSerializer::Serialize(const std::string& filePath) const {
             entry["script"] = std::move(jsonScript);
         }
 
+        if (entity.HasComponent<PrefabInstance>()) {
+            entry["prefab"] = entity.GetComponent<PrefabInstance>().PrefabPath;
+        }
+
+        if (entity.HasComponent<AudioSource>()) {
+            const auto& audio = entity.GetComponent<AudioSource>();
+            entry["audioSource"] = json{{"path", audio.ClipPath},
+                                        {"volume", audio.Volume},
+                                        {"loop", audio.Loop},
+                                        {"playOnAwake", audio.PlayOnAwake}};
+        }
+
+        if (entity.HasComponent<AudioListener>()) {
+            const auto& listener = entity.GetComponent<AudioListener>();
+            entry["audioListener"] = json{{"primary", listener.Primary},
+                                          {"volume", listener.Volume}};
+        }
+
         entities.push_back(std::move(entry));
     }
 
     root["entities"] = std::move(entities);
-
-    const bool written = FileSystem::WriteTextFile(filePath, root.dump(2));
-    if (!written) {
-        ENGINE_CORE_ERROR("Failed to serialize scene to '{}'", filePath);
-    }
-    return written;
+    outText = root.dump(2);
+    return true;
 }
 
 bool SceneSerializer::Deserialize(const std::string& filePath) {
     const std::string text = FileSystem::ReadTextFile(filePath);
+    if (text.empty()) {
+        return false;
+    }
+    if (!DeserializeFromString(text)) {
+        ENGINE_CORE_ERROR("Failed to parse scene '{}'", filePath);
+        return false;
+    }
+    return true;
+}
+
+bool SceneSerializer::DeserializeFromString(const std::string& text) {
     if (text.empty()) {
         return false;
     }
@@ -157,16 +243,19 @@ bool SceneSerializer::Deserialize(const std::string& filePath) {
     try {
         root = json::parse(text);
     } catch (const json::exception& error) {
-        ENGINE_CORE_ERROR("Failed to parse scene '{}': {}", filePath, error.what());
+        ENGINE_CORE_ERROR("Failed to parse scene snapshot: {}", error.what());
         return false;
     }
 
     if (!root.contains("entities") || !root["entities"].is_array()) {
-        ENGINE_CORE_ERROR("Scene '{}' has no entities array", filePath);
+        ENGINE_CORE_ERROR("Scene snapshot has no entities array");
         return false;
     }
 
     m_Scene.GetRegistry().clear();
+
+    std::unordered_map<u64, entt::entity> entitiesByUUID;
+    std::vector<std::pair<entt::entity, UUID>> pendingParents;
 
     try {
         for (const json& entry : root["entities"]) {
@@ -185,6 +274,7 @@ bool SceneSerializer::Deserialize(const std::string& filePath) {
             }
 
             Entity entity = m_Scene.CreateEntityWithUUID(id, name);
+            entitiesByUUID[id.GetValue()] = entity.GetHandle();
 
             if (entry.contains("transform")) {
                 const json& jsonTransform = entry["transform"];
@@ -205,11 +295,68 @@ bool SceneSerializer::Deserialize(const std::string& filePath) {
                     sprite.Color = Vec4FromJson(jsonSprite["color"], sprite.Color);
                 }
                 sprite.TilingFactor = jsonSprite.value("tiling", sprite.TilingFactor);
+                sprite.Columns = std::max(1, jsonSprite.value("columns", sprite.Columns));
+                sprite.Rows = std::max(1, jsonSprite.value("rows", sprite.Rows));
+                sprite.TexCoords = AnimationSystem::GetFrameUV(0, sprite.Columns, sprite.Rows);
 
                 if (jsonSprite.contains("texture") && jsonSprite["texture"].is_string()) {
                     const std::string path = jsonSprite["texture"].get<std::string>();
                     if (!path.empty() && ResourceManager::IsInitialized()) {
                         sprite.Texture = ResourceManager::LoadTexture(path);
+                    }
+                }
+            }
+
+            if (entry.contains("animator")) {
+                const json& jsonAnimator = entry["animator"];
+                auto& animator = entity.AddComponent<Animator>();
+                animator.Clips.clear();
+                if (jsonAnimator.contains("clips") && jsonAnimator["clips"].is_array()) {
+                    for (const json& clipJson : jsonAnimator["clips"]) {
+                        AnimationClip clip;
+                        clip.Name = clipJson.value("name", clip.Name);
+                        clip.FirstFrame = clipJson.value("firstFrame", clip.FirstFrame);
+                        clip.FrameCount = std::max(1, clipJson.value("frameCount", clip.FrameCount));
+                        clip.FramesPerSecond = clipJson.value("fps", clip.FramesPerSecond);
+                        clip.Loop = clipJson.value("loop", clip.Loop);
+                        animator.Clips.push_back(std::move(clip));
+                    }
+                }
+                if (animator.Clips.empty()) {
+                    animator.Clips.push_back(AnimationClip{});
+                }
+                animator.CurrentClip = jsonAnimator.value("currentClip", animator.CurrentClip);
+                animator.CurrentFrame = jsonAnimator.value("currentFrame", animator.CurrentFrame);
+                animator.Time = jsonAnimator.value("time", animator.Time);
+                animator.Playing = jsonAnimator.value("playing", animator.Playing);
+            }
+
+            if (entry.contains("tilemap")) {
+                const json& jsonTilemap = entry["tilemap"];
+                auto& tilemap = entity.AddComponent<Tilemap>();
+                tilemap.Width = std::max(1, jsonTilemap.value("width", tilemap.Width));
+                tilemap.Height = std::max(1, jsonTilemap.value("height", tilemap.Height));
+                tilemap.TileSize = jsonTilemap.value("tileSize", tilemap.TileSize);
+                tilemap.Columns = std::max(1, jsonTilemap.value("columns", tilemap.Columns));
+                tilemap.Rows = std::max(1, jsonTilemap.value("rows", tilemap.Rows));
+                if (jsonTilemap.contains("color")) {
+                    tilemap.Color = Vec4FromJson(jsonTilemap["color"], tilemap.Color);
+                }
+                if (jsonTilemap.contains("texture") && jsonTilemap["texture"].is_string()) {
+                    tilemap.TexturePath = jsonTilemap["texture"].get<std::string>();
+                    if (!tilemap.TexturePath.empty() && ResourceManager::IsInitialized()) {
+                        tilemap.Texture = ResourceManager::LoadTexture(tilemap.TexturePath);
+                    }
+                }
+                const int expected = tilemap.Width * tilemap.Height;
+                tilemap.Tiles.assign(expected, -1);
+                if (jsonTilemap.contains("tiles") && jsonTilemap["tiles"].is_array()) {
+                    const auto& tiles = jsonTilemap["tiles"];
+                    const int count = std::min(expected, static_cast<int>(tiles.size()));
+                    for (int i = 0; i < count; ++i) {
+                        if (tiles[i].is_number_integer()) {
+                            tilemap.Tiles[i] = tiles[i].get<int>();
+                        }
                     }
                 }
             }
@@ -262,15 +409,60 @@ bool SceneSerializer::Deserialize(const std::string& filePath) {
                     jsonCollider.value("restitution", collider.Restitution);
             }
 
+            if (entry.contains("parent") && entry["parent"].is_string()) {
+                const UUID parentID = UUID::FromString(entry["parent"].get<std::string>());
+                if (parentID.GetValue() != 0) {
+                    pendingParents.emplace_back(entity.GetHandle(), parentID);
+                }
+            }
+
             if (entry.contains("script")) {
                 const json& jsonScript = entry["script"];
                 auto& script = entity.AddComponent<ScriptComponent>();
                 script.ScriptPath = jsonScript.value("path", std::string{});
             }
+
+            if (entry.contains("prefab") && entry["prefab"].is_string()) {
+                entity.AddComponent<PrefabInstance>().PrefabPath =
+                    entry["prefab"].get<std::string>();
+            }
+
+            if (entry.contains("audioSource")) {
+                const json& jsonAudio = entry["audioSource"];
+                auto& audio = entity.AddComponent<AudioSource>();
+                audio.ClipPath = jsonAudio.value("path", std::string{});
+                audio.Volume = jsonAudio.value("volume", audio.Volume);
+                audio.Loop = jsonAudio.value("loop", audio.Loop);
+                audio.PlayOnAwake = jsonAudio.value("playOnAwake", audio.PlayOnAwake);
+            }
+
+            if (entry.contains("audioListener")) {
+                const json& jsonListener = entry["audioListener"];
+                auto& listener = entity.AddComponent<AudioListener>();
+                listener.Primary = jsonListener.value("primary", listener.Primary);
+                listener.Volume = jsonListener.value("volume", listener.Volume);
+            }
         }
     } catch (const json::exception& error) {
-        ENGINE_CORE_ERROR("Invalid scene data in '{}': {}", filePath, error.what());
+        ENGINE_CORE_ERROR("Invalid scene snapshot data: {}", error.what());
         return false;
+    }
+
+    // 父 Entity 可能出現在子 Entity 之後,因此等全部建立後再解析。
+    for (const auto& [child, parentID] : pendingParents) {
+        const auto found = entitiesByUUID.find(parentID.GetValue());
+        if (found == entitiesByUUID.end() || found->second == child) {
+            continue;
+        }
+        auto& parent = m_Scene.GetRegistry().emplace_or_replace<Parent>(child);
+        parent.Value = parentID;
+        parent.Handle = found->second;
+    }
+
+    for (auto [handle, animator, sprite] :
+         m_Scene.GetRegistry().view<Animator, SpriteRenderer>().each()) {
+        (void)handle;
+        AnimationSystem::ApplyFrame(sprite, animator);
     }
 
     return true;

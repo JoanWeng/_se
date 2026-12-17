@@ -6,6 +6,16 @@
 #include <fstream>
 #include <iterator>
 
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#elif defined(__linux__)
+#include <limits.h>
+#include <unistd.h>
+#endif
+
 namespace engine {
 
 namespace {
@@ -22,6 +32,19 @@ std::string FileSystem::ResolveAssetPath(const std::string& path) {
         const fs::path candidate = fs::path(prefix) / path;
         if (fs::exists(candidate, ec)) {
             return candidate.string();
+        }
+    }
+
+    // 匯出後的獨立 Runtime:從執行檔所在目錄尋找 assets/(與同目錄檔案),
+    // 讓遊戲資料夾可從任意工作目錄啟動。
+    const std::string exeDir = GetExecutableDirectory();
+    if (!exeDir.empty()) {
+        for (const char* prefix : {"assets/", ""}) {
+            const fs::path candidate = fs::path(exeDir) / prefix / path;
+            ec.clear();
+            if (fs::exists(candidate, ec)) {
+                return candidate.string();
+            }
         }
     }
 
@@ -60,6 +83,27 @@ std::vector<u8> FileSystem::ReadBinaryFile(const std::string& path) {    const s
     }
 
     return buffer;
+}
+
+std::string FileSystem::GetExecutableDirectory() {
+    namespace fs = std::filesystem;
+#if defined(_WIN32)
+    wchar_t buffer[MAX_PATH]{};
+    const DWORD length = GetModuleFileNameW(nullptr, buffer, MAX_PATH);
+    if (length > 0) {
+        return fs::path(buffer).parent_path().string();
+    }
+#elif defined(__linux__)
+    char buffer[PATH_MAX]{};
+    const ssize_t length = readlink("/proc/self/exe", buffer, sizeof(buffer) - 1);
+    if (length > 0) {
+        buffer[length] = '\0';
+        return fs::path(buffer).parent_path().string();
+    }
+#endif
+    std::error_code error;
+    const fs::path fallback = fs::current_path(error);
+    return error ? std::string{} : fallback.string();
 }
 
 bool FileSystem::WriteTextFile(const std::string& path, const std::string& contents) {

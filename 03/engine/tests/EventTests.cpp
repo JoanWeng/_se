@@ -51,6 +51,15 @@ private:
 int main() {
     engine::Log::Init();
 
+    // Console history: sink 會保存最近的 log,供編輯器顯示。
+    {
+        engine::Log::ClearHistory();
+        engine::Log::CoreLogger()->info("console history test");
+        const auto history = engine::Log::GetHistory();
+        CHECK(!history.empty());
+        CHECK(history.back().Message == "console history test");
+    }
+
     // EventDispatcher: 型別分派、handled 標記、分類旗標。
     {
         engine::KeyPressedEvent event(engine::KeyCode::A, 0);

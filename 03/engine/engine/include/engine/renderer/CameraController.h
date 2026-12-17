@@ -23,7 +23,11 @@ public:
     float GetZoomLevel() const { return m_ZoomLevel; }
     void SetZoomLevel(float zoomLevel);
 
-    void SetTranslationSpeed(float speed) { m_TranslationSpeed = speed; }
+    // 視口平移(滑鼠中鍵拖曳):worldDelta 為拖曳造成的世界位移。
+    void Pan(const glm::vec2& worldDelta);
+
+    // 重設視角:位置與旋轉歸零、縮放回到 1.0。
+    void Reset();
 
 private:
     bool OnMouseScrolled(MouseScrolledEvent& event);
@@ -34,10 +38,7 @@ private:
     float m_ZoomLevel = 1.0f;
     bool m_RotationEnabled = false;
 
-    glm::vec3 m_Position{0.0f};
     float m_Rotation = 0.0f;
-
-    float m_TranslationSpeed = 2.5f;
     float m_RotationSpeed = 90.0f;
 };
 

@@ -7,6 +7,7 @@
 
 #include <box2d/box2d.h>
 
+#include <algorithm>
 #include <memory>
 
 namespace engine {
@@ -87,6 +88,33 @@ void PhysicsSystem::DestroyBody(void* runtimeBody) {
     s_World->DestroyBody(static_cast<b2Body*>(runtimeBody));
 }
 
+void PhysicsSystem::GetDebugShapes(std::vector<PhysicsDebugShape>& outShapes) {
+    outShapes.clear();
+    if (!s_World) {
+        return;
+    }
+    for (const b2Body* body = s_World->GetBodyList(); body != nullptr;
+         body = body->GetNext()) {
+        const bool dynamic = body->GetType() == b2_dynamicBody;
+        for (const b2Fixture* fixture = body->GetFixtureList(); fixture != nullptr;
+             fixture = fixture->GetNext()) {
+            const b2Shape* shape = fixture->GetShape();
+            if (shape == nullptr || shape->GetType() != b2Shape::e_polygon) {
+                continue;
+            }
+            const auto* polygon = static_cast<const b2PolygonShape*>(shape);
+            PhysicsDebugShape debugShape;
+            debugShape.Dynamic = dynamic;
+            debugShape.Vertices.reserve(polygon->m_count);
+            for (int i = 0; i < polygon->m_count; ++i) {
+                const b2Vec2 point = body->GetWorldPoint(polygon->m_vertices[i]);
+                debugShape.Vertices.emplace_back(point.x, point.y);
+            }
+            outShapes.push_back(std::move(debugShape));
+        }
+    }
+}
+
 void PhysicsSystem::Update(Scene& scene, float fixedDt) {
     if (!s_World) {
         return;
@@ -98,6 +126,45 @@ void PhysicsSystem::Update(Scene& scene, float fixedDt) {
          registry.view<Rigidbody2D, Transform>().each()) {
         if (rigidbody.RuntimeBody == nullptr) {
             CreateBody(registry, handle, rigidbody, transform);
+        }
+    }
+
+    // Tilemap 以一個 static body 加上每格 fixture 建立碰撞,避免每格一個 body。
+    for (auto [handle, tilemap, transform] :
+         registry.view<Tilemap, Transform>().each()) {
+        (void)handle;
+        if (tilemap.RuntimeBody != nullptr || tilemap.TileSize <= 0.0f ||
+            tilemap.Width <= 0 || tilemap.Height <= 0) {
+            continue;
+        }
+
+        b2BodyDef bodyDef;
+        bodyDef.type = b2_staticBody;
+        bodyDef.position.Set(transform.Position.x, transform.Position.y);
+        bodyDef.angle = transform.Rotation;
+        b2Body* body = s_World->CreateBody(&bodyDef);
+        tilemap.RuntimeBody = body;
+
+        const int expected = tilemap.Width * tilemap.Height;
+        const int count = std::min(expected, static_cast<int>(tilemap.Tiles.size()));
+        for (int index = 0; index < count; ++index) {
+            if (tilemap.Tiles[index] < 0) {
+                continue;
+            }
+            const int row = index / tilemap.Width;
+            const int column = index % tilemap.Width;
+            const float x = (static_cast<float>(column) - static_cast<float>(tilemap.Width) * 0.5f +
+                             0.5f) * tilemap.TileSize;
+            const float y = (static_cast<float>(tilemap.Height) * 0.5f -
+                             static_cast<float>(row) - 0.5f) * tilemap.TileSize;
+
+            b2PolygonShape shape;
+            shape.SetAsBox(tilemap.TileSize * 0.5f, tilemap.TileSize * 0.5f,
+                           b2Vec2(x, y), 0.0f);
+            b2FixtureDef fixtureDef;
+            fixtureDef.shape = &shape;
+            fixtureDef.friction = 0.6f;
+            body->CreateFixture(&fixtureDef);
         }
     }
 

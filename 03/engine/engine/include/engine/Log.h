@@ -1,10 +1,18 @@
 #pragma once
 
 #include <memory>
+#include <string>
+#include <vector>
 #include <spdlog/spdlog.h>
 #include <spdlog/fmt/ostr.h>
 
 namespace engine {
+
+struct LogEntry {
+    std::string Logger;
+    std::string Message;
+    spdlog::level::level_enum Level = spdlog::level::info;
+};
 
 class Log {
 public:
@@ -12,6 +20,14 @@ public:
 
     static std::shared_ptr<spdlog::logger>& CoreLogger() { return s_CoreLogger; }
     static std::shared_ptr<spdlog::logger>& AppLogger() { return s_AppLogger; }
+
+    // 編輯器 Console 用:最近的 log(最多 500 筆),回傳副本避免跨執行緒問題。
+    static std::vector<LogEntry> GetHistory();
+    static void ClearHistory();
+
+    // 供自訂 sink 使用。
+    static void PushHistory(const std::string& logger, spdlog::level::level_enum level,
+                            const std::string& message);
 
 private:
     static std::shared_ptr<spdlog::logger> s_CoreLogger;

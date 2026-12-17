@@ -1,6 +1,5 @@
 #include <engine/renderer/BufferLayout.h>
 #include <engine/renderer/OrthographicCamera.h>
-#include <engine/renderer/PerspectiveCamera.h>
 
 #include <glm/glm.hpp>
 
@@ -71,37 +70,11 @@ void TestOrthographicCamera() {
     Check(Near(ndcCenter.x, 0.0f) && Near(ndcCenter.y, 0.0f), "camera target maps to screen center");
 }
 
-void TestPerspectiveCamera() {
-    using namespace engine;
-
-    constexpr float kAspect = 16.0f / 9.0f;
-    PerspectiveCamera camera(60.0f, kAspect, 0.1f, 100.0f);
-    camera.SetPosition({0.0f, 0.0f, 5.0f});
-    camera.LookAt({0.0f, 0.0f, 0.0f});
-
-    const glm::vec4 center =
-        camera.GetViewProjectionMatrix() * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
-    Check(Near(center.x, 0.0f) && Near(center.y, 0.0f), "perspective target at center");
-    Check(center.w > 0.0f, "perspective target in front of camera");
-
-    const float distance = 5.0f;
-    const float halfHeight = std::tan(glm::radians(30.0f)) * distance;
-    const float halfWidth = halfHeight * kAspect;
-    const glm::vec4 right =
-        camera.GetViewProjectionMatrix() * glm::vec4(halfWidth, 0.0f, 0.0f, 1.0f);
-    Check(Near(right.x / right.w, 1.0f), "perspective aspect maps right edge to 1");
-
-    const glm::vec4 top =
-        camera.GetViewProjectionMatrix() * glm::vec4(0.0f, halfHeight, 0.0f, 1.0f);
-    Check(Near(top.y / top.w, 1.0f), "perspective fov maps top edge to 1");
-}
-
 } // namespace
 
 int main() {
     TestBufferLayout();
     TestOrthographicCamera();
-    TestPerspectiveCamera();
 
     if (g_Failures == 0) {
         std::printf("RendererTests: all passed\n");

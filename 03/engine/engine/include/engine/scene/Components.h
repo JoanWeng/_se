@@ -71,6 +71,8 @@ struct BoxCollider2D {
     float Density = 1.0f;
     float Friction = 0.3f;
     float Restitution = 0.1f;
+    // IsTrigger = true 時建立 Box2D sensor:不產生物理阻擋,只發送 OnTrigger* 回呼。
+    bool IsTrigger = false;
 };
 
 // Parent 建立 Entity 階層;Value 供序列化,Handle 供執行期快速查詢。

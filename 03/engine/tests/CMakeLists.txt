@@ -109,3 +109,11 @@ target_link_libraries(ScriptApiTests PRIVATE Engine)
 engine_target_warnings(ScriptApiTests)
 
 add_test(NAME ScriptApiTests COMMAND ScriptApiTests)
+
+add_executable(CollisionScriptTests CollisionScriptTests.cpp)
+
+target_link_libraries(CollisionScriptTests PRIVATE Engine)
+
+engine_target_warnings(CollisionScriptTests)
+
+add_test(NAME CollisionScriptTests COMMAND CollisionScriptTests)

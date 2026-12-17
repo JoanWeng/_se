@@ -264,7 +264,7 @@ public:
         if (m_ShowAbout) {
             ImGui::SetNextWindowSize(ImVec2(360.0f, 150.0f), ImGuiCond_FirstUseEver);
             ImGui::Begin("About Sandbox", &m_ShowAbout);
-            ImGui::Text("Engine Sandbox M25 - 2D editor");
+            ImGui::Text("Engine Sandbox M26 - 2D editor");
             ImGui::Text("OpenGL 4.5 | EnTT | Box2D | Lua | ImGui");
             ImGui::Text("Play mode runs physics, scripts and movers.");
             ImGui::End();
@@ -989,6 +989,14 @@ private:
             ImGui::EndMenu();
         }
 
+        if (ImGui::BeginMenu("Demos")) {
+            if (ImGui::MenuItem("Collision + Entity API Demo", nullptr, false,
+                                m_PlayState == PlayState::Edit)) {
+                CreateCollisionDemo();
+            }
+            ImGui::EndMenu();
+        }
+
         if (ImGui::BeginMenu("Play")) {
             if (ImGui::MenuItem("Play", nullptr, m_PlayState == PlayState::Playing,
                                 m_PlayState == PlayState::Edit)) {
@@ -1646,6 +1654,72 @@ private:
         script.ScriptPath = "scripts/spinner.lua";
     }
 
+    void CreateCollisionDemo() {
+        NewScene();
+
+        // 地面:靜態碰撞體,供 CrateA 落下並觸發 OnCollisionEnter。
+        engine::Entity ground = m_Scene->CreateEntity("Ground");
+        auto& groundTransform = ground.AddComponent<engine::Transform>();
+        groundTransform.Position = {0.0f, -0.92f, 0.5f};
+        groundTransform.Scale = {3.6f, 0.12f};
+        auto& groundSprite = ground.AddComponent<engine::SpriteRenderer>();
+        groundSprite.Texture = m_Texture;
+        groundSprite.Color = {0.45f, 0.48f, 0.55f, 1.0f};
+        auto& groundBody = ground.AddComponent<engine::Rigidbody2D>();
+        groundBody.Type = engine::RigidbodyType::Static;
+        auto& groundCollider = ground.AddComponent<engine::BoxCollider2D>();
+        groundCollider.Size = {3.6f, 0.12f};
+        groundCollider.Friction = 0.6f;
+
+        // 綠色 Trigger 區域:只發送 OnTrigger*,不阻擋 CrateB。
+        engine::Entity trigger = m_Scene->CreateEntity("GemTrigger");
+        auto& triggerTransform = trigger.AddComponent<engine::Transform>();
+        triggerTransform.Position = {0.7f, -0.25f, 0.6f};
+        triggerTransform.Scale = {0.9f, 1.1f};
+        auto& triggerSprite = trigger.AddComponent<engine::SpriteRenderer>();
+        triggerSprite.Texture = m_Texture;
+        triggerSprite.Color = {0.25f, 0.90f, 0.45f, 0.35f};
+        auto& triggerBody = trigger.AddComponent<engine::Rigidbody2D>();
+        triggerBody.Type = engine::RigidbodyType::Static;
+        auto& triggerCollider = trigger.AddComponent<engine::BoxCollider2D>();
+        triggerCollider.Size = {0.9f, 1.1f};
+        triggerCollider.IsTrigger = true;
+
+        // Bonus:Trigger 進入時由 Lua FindEntity + Destroy 移除。
+        engine::Entity bonus = m_Scene->CreateEntity("Bonus");
+        auto& bonusTransform = bonus.AddComponent<engine::Transform>();
+        bonusTransform.Position = {0.7f, -0.25f, 0.8f};
+        bonusTransform.Scale = {0.2f, 0.2f};
+        auto& bonusSprite = bonus.AddComponent<engine::SpriteRenderer>();
+        bonusSprite.Texture = m_Texture;
+        bonusSprite.Color = {1.0f, 0.85f, 0.25f, 1.0f};
+
+        auto addCrate = [this](const char* name, float x, const glm::vec4& color) {
+            engine::Entity crate = m_Scene->CreateEntity(name);
+            auto& transform = crate.AddComponent<engine::Transform>();
+            transform.Position = {x, 0.95f, 1.0f};
+            transform.Scale = {0.22f, 0.22f};
+            auto& sprite = crate.AddComponent<engine::SpriteRenderer>();
+            sprite.Texture = m_Texture;
+            sprite.Color = color;
+            auto& body = crate.AddComponent<engine::Rigidbody2D>();
+            body.Type = engine::RigidbodyType::Dynamic;
+            body.FixedRotation = true;
+            auto& collider = crate.AddComponent<engine::BoxCollider2D>();
+            collider.Size = {0.22f, 0.22f};
+            collider.Friction = 0.6f;
+            collider.Restitution = 0.0f;
+            auto& script = crate.AddComponent<engine::ScriptComponent>();
+            script.ScriptPath = "scripts/collision_demo.lua";
+        };
+        addCrate("CrateA", -0.8f, {1.0f, 0.55f, 0.35f, 1.0f});
+        addCrate("CrateB", 0.7f, {0.45f, 0.65f, 1.0f, 1.0f});
+
+        m_HierarchyPanel.SetScene(m_Scene.get());
+        m_Dirty = true;
+        ENGINE_APP_INFO("Collision demo loaded: press Play (CrateA lands, CrateB enters GemTrigger)");
+    }
+
     void CreateTextures() {
         // 同一個路徑載入兩次:第二次應命中快取,不會再建立 GPU 貼圖。
         m_Texture = engine::ResourceManager::LoadTexture("textures/checker.png");
@@ -1811,7 +1885,7 @@ public:
 
 engine::Scope<engine::Application> engine::CreateApplication() {
     auto app = engine::MakeScope<engine::Application>(
-        engine::WindowDesc{.Title = "Sandbox - M25", .Width = 1280, .Height = 720});
+        engine::WindowDesc{.Title = "Sandbox - M26", .Width = 1280, .Height = 720});
 
     app->EnableImGui();
     app->PushLayer(engine::MakeScope<EscapeWatchLayer>());

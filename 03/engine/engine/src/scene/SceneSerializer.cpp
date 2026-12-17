@@ -186,6 +186,7 @@ bool SceneSerializer::SerializeToString(std::string& outText) const {
             jsonCollider["density"] = collider.Density;
             jsonCollider["friction"] = collider.Friction;
             jsonCollider["restitution"] = collider.Restitution;
+            jsonCollider["trigger"] = collider.IsTrigger;
             entry["boxCollider2d"] = std::move(jsonCollider);
         }
 
@@ -407,6 +408,7 @@ bool SceneSerializer::DeserializeFromString(const std::string& text) {
                 collider.Friction = jsonCollider.value("friction", collider.Friction);
                 collider.Restitution =
                     jsonCollider.value("restitution", collider.Restitution);
+                collider.IsTrigger = jsonCollider.value("trigger", collider.IsTrigger);
             }
 
             if (entry.contains("parent") && entry["parent"].is_string()) {

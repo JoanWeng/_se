@@ -91,6 +91,7 @@ ctest --test-dir build --output-on-failure
 - 場景先渲染到 1280x720 的離屏 Framebuffer,再由 ImGui **Scene Viewport** 顯示;Scene Viewport 固定在左上(不可拖動/縮放),視窗縮放時 Framebuffer 同步重建。
 - **Debug** 面板顯示 Entity/Quad/Draw call/Vertex/FPS、貼圖與 shader 的 load/hit 統計、Framebuffer 尺寸、相機位置、音訊狀態與主音量,並提供 Save/Load、Play Click 按鈕與 VSync 開關。
 - **選單列/工具列**:File(New/Open/Recent/Save/Save As/Reload/Exit)、Edit(Undo/Redo/Delete Entity)、Play(Play/Pause/Stop)、View(面板開關)、Help;工具列提供快速新增 Empty/Sprite/Camera、Gizmo 模式、Grid/Snap 與目前場景名稱/未存星號/EDIT/PLAY/PAUSED 狀態。
+- **視口縮放與視角**:Scene Viewport 固定在左上、不可拖曳/縮放/收合;在視口內滾動滑鼠滾輪可縮放(滑鼠在面板上時不會觸發),中鍵拖曳平移,`R` 或 View > Reset View 重設視角。相機預設不啟用 Q/E 旋轉,避免視角意外傾斜。
 - **Undo/Redo**:`Ctrl+Z` 復原、`Ctrl+Y` 或 `Ctrl+Shift+Z` 重做;涵蓋新增/刪除 Entity、改父節點、Add/Remove Component、Inspector 屬性修改與 Gizmo 拖曳。Play 中停用。
 - **場景管理**:Open Scene 對話框列出可開啟的 JSON、Save Scene As 可指定 `scenes/` 下新檔、Recent Scenes 記錄最近 8 個、場景未儲存時標題列顯示 `*`。
 - **Editor / Runtime 拆分**:新增 `runtime/main.cpp` 獨立執行檔 `Runtime`,不啟用 ImGui/編輯器,直接載入指定場景並執行物理、Lua、動畫、音訊與 2D 繪製。支援命令列:`--scene <path>`、`--frames N`、`--title <text>`、`--width/--height`;Runtime 內 `Esc` 離開、`Space`/`P` 暫停。Sandbox 也接受 `--scene`、`--frames`、`--export <dir>`、`--title`。
@@ -109,7 +110,7 @@ ctest --test-dir build --output-on-failure
 - 音訊由 miniaudio 播放 `sounds/click.wav`;`P` 鍵或 Debug 面板按鈕可播放。
 - **預設啟動為空白場景**:只建立必要的 `Camera` Entity(與 `AudioListener`),不載入示範用的 10,000 顆背景 Sprite、動畫角色、Tilemap、音效來源或物理方塊;可用工具列的 Empty/Sprite/Camera 按鈕或 File > New Scene 重新開始。
 - 空白場景中按工具列 `Sprite` 會使用 `textures/checker.png`(透過 `ResourceManager` 載入/快取)。
-- 操作:滑鼠滾輪以游標所在視口縮放(`0.1`~`20` 倍)、滑鼠中鍵拖曳平移、`R` 或 View > Reset View 重設視角(位置/旋轉歸零、縮放 1.0);已停用 Q/E 旋轉避免視角意外傾斜且不提供 WASD 平移;工具列可切換 Move/Rotate/Scale Gizmo、Grid 與 Snap;選取有 SpriteRenderer 的實體會顯示外框,拖曳 Gizmo 直接修改 Transform 並與 Inspector 同步;`F5` 將場景存成 `scene.json`,`F9` 重新載入並繼續播放動畫,`P` 播放音效。滑鼠在 ImGui 面板上時不會同時控制相機。示範資產與腳本(`textures/hero_sheet.png`、`textures/tileset.png`、`scripts/player_controller.lua`、`scripts/spinner.lua`、`sounds/click.wav`)仍保留在 `assets/`,可手動加入 Entity 後使用。
+- 操作:在 Scene Viewport 上滾動滑鼠滾輪縮放畫面(`0.1`~`20` 倍)、滑鼠中鍵拖曳平移、`R` 或 View > Reset View 重設視角(位置/旋轉歸零、縮放 1.0);已停用 Q/E 旋轉避免視角意外傾斜且不提供 WASD 平移;工具列可切換 Move/Rotate/Scale Gizmo、Grid 與 Snap;選取有 SpriteRenderer 的實體會顯示外框,拖曳 Gizmo 直接修改 Transform 並與 Inspector 同步;`F5` 將場景存成 `scene.json`,`F9` 重新載入並繼續播放動畫,`P` 播放音效。滑鼠在 ImGui 面板上時不會同時控制相機。示範資產與腳本(`textures/hero_sheet.png`、`textures/tileset.png`、`scripts/player_controller.lua`、`scripts/spinner.lua`、`sounds/click.wav`)仍保留在 `assets/`,可手動加入 Entity 後使用。
 - 每秒 log 一次 quad 數、draw call、vertex 數與 fps。
 - 啟動 log 會顯示載入的貼圖快取統計;關閉時顯示 release 前後 Handle 的有效性。
 - 鍵盤、滑鼠按鍵、滾輪、視窗縮放都會印出事件 log;滑鼠移動為 Trace 等級。

@@ -761,6 +761,11 @@ void SceneHierarchyPanel::DrawInspector() {
             TrackItem("Edit Collider Friction", clickBefore);
             ImGui::DragFloat("Restitution", &collider->Restitution, 0.01f, 0.0f, 1.0f);
             TrackItem("Edit Collider Restitution", clickBefore);
+            ImGui::Checkbox("Is Trigger", &collider->IsTrigger);
+            TrackItem("Edit Collider Is Trigger", clickBefore);
+            if (collider->IsTrigger) {
+                ImGui::TextDisabled("Trigger: no physical blocking; Lua gets OnTrigger*.");
+            }
             if (ImGui::Button("Remove##BoxCollider2D")) {
                 const std::string before = CaptureScene();
                 m_Selected.RemoveComponent<BoxCollider2D>();

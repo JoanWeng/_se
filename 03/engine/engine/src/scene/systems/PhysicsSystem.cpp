@@ -8,6 +8,7 @@
 #include <box2d/box2d.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <unordered_map>
@@ -94,6 +95,13 @@ public:
 
 ContactListener s_ContactListener;
 
+void ApplyCollisionFilter(b2FixtureDef& fixtureDef, int layer, u32 mask) {
+    const int clampedLayer = std::clamp(layer, 1, 8);
+    fixtureDef.filter.categoryBits =
+        static_cast<std::uint16_t>(1u << (clampedLayer - 1));
+    fixtureDef.filter.maskBits = static_cast<std::uint16_t>(mask & 0xFFu);
+}
+
 void CreateBody(entt::registry& registry, entt::entity handle, Rigidbody2D& rigidbody,
                 const Transform& transform) {
     b2BodyDef bodyDef;
@@ -107,28 +115,122 @@ void CreateBody(entt::registry& registry, entt::entity handle, Rigidbody2D& rigi
     b2Body* body = s_World->CreateBody(&bodyDef);
     rigidbody.RuntimeBody = body;
 
-    const BoxCollider2D* collider = registry.try_get<BoxCollider2D>(handle);
-    if (!collider) {
-        return;
+    if (const BoxCollider2D* collider = registry.try_get<BoxCollider2D>(handle)) {
+        b2PolygonShape shape;
+        shape.SetAsBox(collider->Size.x * 0.5f, collider->Size.y * 0.5f,
+                       b2Vec2(collider->Offset.x, collider->Offset.y), 0.0f);
+
+        b2FixtureDef fixtureDef;
+        fixtureDef.shape = &shape;
+        fixtureDef.density = collider->Density;
+        fixtureDef.friction = collider->Friction;
+        fixtureDef.restitution = collider->Restitution;
+        fixtureDef.isSensor = collider->IsTrigger;
+        ApplyCollisionFilter(fixtureDef, collider->Layer, collider->Mask);
+        body->CreateFixture(&fixtureDef);
     }
 
-    b2PolygonShape shape;
-    shape.SetAsBox(collider->Size.x * 0.5f, collider->Size.y * 0.5f,
-                   b2Vec2(collider->Offset.x, collider->Offset.y), 0.0f);
+    if (const CircleCollider2D* collider = registry.try_get<CircleCollider2D>(handle)) {
+        b2CircleShape shape;
+        shape.m_radius = std::max(0.001f, collider->Radius);
+        shape.m_p.Set(collider->Offset.x, collider->Offset.y);
 
-    b2FixtureDef fixtureDef;
-    fixtureDef.shape = &shape;
-    fixtureDef.density = collider->Density;
-    fixtureDef.friction = collider->Friction;
-    fixtureDef.restitution = collider->Restitution;
-    fixtureDef.isSensor = collider->IsTrigger;
-    body->CreateFixture(&fixtureDef);
+        b2FixtureDef fixtureDef;
+        fixtureDef.shape = &shape;
+        fixtureDef.density = collider->Density;
+        fixtureDef.friction = collider->Friction;
+        fixtureDef.restitution = collider->Restitution;
+        fixtureDef.isSensor = collider->IsTrigger;
+        ApplyCollisionFilter(fixtureDef, collider->Layer, collider->Mask);
+        body->CreateFixture(&fixtureDef);
+    }
 }
 
 bool IsTriggerCollider(entt::registry& registry, entt::entity handle) {
-    const auto* collider = registry.try_get<BoxCollider2D>(handle);
-    return collider != nullptr && collider->IsTrigger;
+    const auto* box = registry.try_get<BoxCollider2D>(handle);
+    const auto* circle = registry.try_get<CircleCollider2D>(handle);
+    return (box != nullptr && box->IsTrigger) ||
+           (circle != nullptr && circle->IsTrigger);
 }
+
+class RaycastCallback : public b2RayCastCallback {
+public:
+    RaycastCallback(entt::entity ignore, bool includeTriggers)
+        : m_IncludeTriggers(includeTriggers), m_Ignore(ignore) {}
+
+    float ReportFixture(b2Fixture* fixture, const b2Vec2& point,
+                        const b2Vec2& normal, float fraction) override {
+        if (fixture == nullptr) {
+            return -1.0f;
+        }
+        if (!m_IncludeTriggers && fixture->IsSensor()) {
+            return -1.0f;
+        }
+        const entt::entity entity = BodyEntity(fixture->GetBody());
+        if (entity == entt::null || entity == m_Ignore) {
+            return -1.0f;
+        }
+        if (fraction < m_BestFraction) {
+            m_BestFraction = fraction;
+            m_Hit.Entity = entity;
+            m_Hit.Point = {point.x, point.y};
+            m_Hit.Normal = {normal.x, normal.y};
+            m_Hit.Trigger = fixture->IsSensor();
+        }
+        return fraction;
+    }
+
+    bool m_IncludeTriggers = false;
+    float m_BestFraction = 1.0f;
+    entt::entity m_Ignore = entt::null;
+    RaycastHit m_Hit;
+
+private:
+};
+
+struct OverlapResult {
+    std::vector<entt::entity> Entities;
+};
+
+class OverlapCallback : public b2QueryCallback {
+public:
+    OverlapCallback(const glm::vec2& center, float radius, bool includeTriggers)
+        : m_IncludeTriggers(includeTriggers) {
+        m_Shape.m_p.Set(center.x, center.y);
+        m_Shape.m_radius = std::max(0.001f, radius);
+    }
+
+    bool ReportFixture(b2Fixture* fixture) override {
+        if (fixture == nullptr) {
+            return true;
+        }
+        if (!m_IncludeTriggers && fixture->IsSensor()) {
+            return true;
+        }
+        const entt::entity entity = BodyEntity(fixture->GetBody());
+        if (entity == entt::null) {
+            return true;
+        }
+        const b2Shape* shape = fixture->GetShape();
+        if (shape == nullptr) {
+            return true;
+        }
+        b2Transform identity;
+        identity.SetIdentity();
+        if (b2TestOverlap(shape, 0, &m_Shape, 0, fixture->GetBody()->GetTransform(),
+                          identity)) {
+            if (std::find(m_Entities.begin(), m_Entities.end(), entity) ==
+                m_Entities.end()) {
+                m_Entities.push_back(entity);
+            }
+        }
+        return true;
+    }
+
+    bool m_IncludeTriggers = false;
+    b2CircleShape m_Shape;
+    std::vector<entt::entity> m_Entities;
+};
 
 } // namespace
 
@@ -187,20 +289,77 @@ void PhysicsSystem::GetDebugShapes(std::vector<PhysicsDebugShape>& outShapes) {
         for (const b2Fixture* fixture = body->GetFixtureList(); fixture != nullptr;
              fixture = fixture->GetNext()) {
             const b2Shape* shape = fixture->GetShape();
-            if (shape == nullptr || shape->GetType() != b2Shape::e_polygon) {
+            if (shape == nullptr) {
                 continue;
             }
-            const auto* polygon = static_cast<const b2PolygonShape*>(shape);
-            PhysicsDebugShape debugShape;
-            debugShape.Dynamic = dynamic;
-            debugShape.Vertices.reserve(polygon->m_count);
-            for (int i = 0; i < polygon->m_count; ++i) {
-                const b2Vec2 point = body->GetWorldPoint(polygon->m_vertices[i]);
-                debugShape.Vertices.emplace_back(point.x, point.y);
+            if (shape->GetType() == b2Shape::e_polygon) {
+                const auto* polygon = static_cast<const b2PolygonShape*>(shape);
+                PhysicsDebugShape debugShape;
+                debugShape.Dynamic = dynamic;
+                debugShape.Vertices.reserve(polygon->m_count);
+                for (int i = 0; i < polygon->m_count; ++i) {
+                    const b2Vec2 point = body->GetWorldPoint(polygon->m_vertices[i]);
+                    debugShape.Vertices.emplace_back(point.x, point.y);
+                }
+                outShapes.push_back(std::move(debugShape));
+            } else if (shape->GetType() == b2Shape::e_circle) {
+                const auto* circle = static_cast<const b2CircleShape*>(shape);
+                PhysicsDebugShape debugShape;
+                debugShape.Dynamic = dynamic;
+                constexpr int kSegments = 16;
+                debugShape.Vertices.reserve(kSegments);
+                for (int i = 0; i < kSegments; ++i) {
+                    const float angle = 6.28318530718f * static_cast<float>(i) /
+                                        static_cast<float>(kSegments);
+                    const b2Vec2 local(circle->m_p.x + std::cos(angle) * circle->m_radius,
+                                       circle->m_p.y + std::sin(angle) * circle->m_radius);
+                    const b2Vec2 point = body->GetWorldPoint(local);
+                    debugShape.Vertices.emplace_back(point.x, point.y);
+                }
+                outShapes.push_back(std::move(debugShape));
             }
-            outShapes.push_back(std::move(debugShape));
         }
     }
+}
+
+bool PhysicsSystem::Raycast(const glm::vec2& origin, const glm::vec2& direction,
+                            float maxDistance, RaycastHit& outHit,
+                            entt::entity ignoreEntity, bool includeTriggers) {
+    outHit = {};
+    if (!s_World || maxDistance <= 0.0f) {
+        return false;
+    }
+    const float length = std::sqrt(direction.x * direction.x + direction.y * direction.y);
+    if (length <= 1e-6f || !std::isfinite(length)) {
+        return false;
+    }
+    const b2Vec2 dir(direction.x / length, direction.y / length);
+    RaycastCallback callback(ignoreEntity, includeTriggers);
+    const b2Vec2 point1(origin.x, origin.y);
+    const b2Vec2 point2(origin.x + dir.x * maxDistance, origin.y + dir.y * maxDistance);
+    s_World->RayCast(&callback, point1, point2);
+    if (callback.m_Hit.Entity == entt::null) {
+        return false;
+    }
+    outHit = callback.m_Hit;
+    outHit.Distance = callback.m_BestFraction * maxDistance;
+    return true;
+}
+
+std::vector<entt::entity> PhysicsSystem::OverlapCircle(const glm::vec2& center,
+                                                       float radius,
+                                                       bool includeTriggers) {
+    std::vector<entt::entity> result;
+    if (!s_World || radius <= 0.0f) {
+        return result;
+    }
+    b2AABB aabb;
+    aabb.lowerBound.Set(center.x - radius, center.y - radius);
+    aabb.upperBound.Set(center.x + radius, center.y + radius);
+    OverlapCallback callback(center, radius, includeTriggers);
+    s_World->QueryAABB(&callback, aabb);
+    result = std::move(callback.m_Entities);
+    return result;
 }
 
 void PhysicsSystem::Update(Scene& scene, float fixedDt) {

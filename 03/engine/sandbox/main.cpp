@@ -12,6 +12,7 @@
 #include <engine/editor/Prefab.h>
 #include <engine/editor/SceneHierarchyPanel.h>
 #include <engine/editor/TilemapPanel.h>
+#include <engine/editor/UiScale.h>
 #include <engine/events/EventDispatcher.h>
 #include <engine/events/KeyEvent.h>
 #include <engine/events/MouseEvent.h>
@@ -45,6 +46,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -92,6 +94,10 @@ public:
             ENGINE_APP_INFO("Auto close after {} frames (--frames)", m_MaxFrames);
         }
 
+        m_BaseImGuiStyle = ImGui::GetStyle();
+        UpdateUiScale(engine::Application::Get().GetWindow().Width(),
+                      engine::Application::Get().GetWindow().Height(), true);
+
         engine::ResourceManager::Init();
         engine::Renderer2D::Init();
         m_Font = engine::Font::Load("fonts/DejaVuSans.ttf", 48.0f);
@@ -108,6 +114,14 @@ public:
         m_HierarchyPanel.SetHistory(&m_History);
         m_HierarchyPanel.SetOnSceneModified([this] { m_Dirty = true; });
         m_HierarchyPanel.SetOnPrefabSaved([this] { m_AssetBrowser.Refresh(); });
+        m_AssetBrowser.SetOnAssetMoved(
+            [this](const std::string& oldPath, const std::string& newPath, bool) {
+                UpdateSceneAssetReferences(oldPath, newPath);
+            });
+        m_HierarchyPanel.SetOnOpenAnimationEditor([this] {
+            m_ShowDebug = true;
+            m_RequestedToolsTab = 1;
+        });
         m_AnimationPanel.SetScene(m_Scene.get());
         m_AnimationPanel.SetHistory(&m_History);
         m_AnimationPanel.SetOnSceneModified([this] { m_Dirty = true; });
@@ -264,7 +278,7 @@ public:
         if (m_ShowAbout) {
             ImGui::SetNextWindowSize(ImVec2(360.0f, 150.0f), ImGuiCond_FirstUseEver);
             ImGui::Begin("About Sandbox", &m_ShowAbout);
-            ImGui::Text("Engine Sandbox M26 - 2D editor");
+            ImGui::Text("Engine Sandbox M28 - 2D editor");
             ImGui::Text("OpenGL 4.5 | EnTT | Box2D | Lua | ImGui");
             ImGui::Text("Play mode runs physics, scripts and movers.");
             ImGui::End();
@@ -289,22 +303,31 @@ public:
             if (m_Framebuffer) {
                 m_Framebuffer->Resize(e.GetWidth(), e.GetHeight());
             }
+            UpdateUiScale(static_cast<float>(e.GetWidth()),
+                          static_cast<float>(e.GetHeight()));
+            UpdateCameraAspect(static_cast<float>(e.GetWidth()),
+                               static_cast<float>(e.GetHeight()));
             return false;
         });
 
         dispatcher.Dispatch<engine::KeyPressedEvent>([this](engine::KeyPressedEvent& e) {
             ENGINE_APP_INFO("{}", e.ToString());
             if (e.GetKeyCode() == engine::KeyCode::Escape) {
-                ENGINE_APP_INFO("Escape pressed, closing");
-                engine::Application::Get().Close();
+                ENGINE_APP_INFO("Escape pressed");
+                RequestExit();
                 return true; // handled: 下層 Layer 不會收到
+            }
+            if (e.GetKeyCode() == engine::KeyCode::F11) {
+                engine::Window& window = engine::Application::Get().GetWindow();
+                window.SetFullscreen(!window.IsFullscreen());
+                return true;
             }
             if (e.GetKeyCode() == engine::KeyCode::F5) {
                 SaveScene();
                 return true;
             }
             if (e.GetKeyCode() == engine::KeyCode::F9) {
-                LoadScene();
+                RequestReloadScene();
                 return true;
             }
             if (e.GetKeyCode() == engine::KeyCode::P) {
@@ -347,6 +370,42 @@ public:
     }
 
 private:
+    float Ui(float value) const { return value * m_UiScale; }
+
+    void UpdateUiScale(float width, float height, bool force = false) {
+        if (width <= 0.0f || height <= 0.0f) {
+            return;
+        }
+        const float scale = engine::ComputeUiScale(width, height);
+        if (!force && std::fabs(scale - m_UiScale) < 0.01f) {
+            return;
+        }
+        m_UiScale = scale;
+        ImGuiStyle style = m_BaseImGuiStyle;
+        style.ScaleAllSizes(scale);
+        ImGui::GetStyle() = style;
+        ImGui::GetIO().FontGlobalScale = scale;
+        m_HierarchyPanel.SetUiScale(scale);
+        m_AssetBrowser.SetUiScale(scale);
+        m_Console.SetUiScale(scale);
+        m_DebugRelayout = true;
+        ENGINE_APP_INFO("Editor UI scale: {:.2f} (window {}x{})", scale,
+                        static_cast<int>(width), static_cast<int>(height));
+    }
+
+    void UpdateCameraAspect(float width, float height) {
+        if (!m_Scene || width <= 0.0f || height <= 0.0f) {
+            return;
+        }
+        engine::OrthographicCamera* camera =
+            engine::CameraSystem::GetPrimaryCamera(*m_Scene);
+        if (!camera) {
+            return;
+        }
+        const float aspect = width / height;
+        camera->SetProjection(-aspect, aspect, -1.0f, 1.0f);
+    }
+
     void CreateFramebuffer() {
         const engine::Window& window = engine::Application::Get().GetWindow();
         m_Framebuffer = engine::Framebuffer::Create({window.Width(), window.Height()});
@@ -620,8 +679,8 @@ private:
         const float aspect = static_cast<float>(spec.Width) / static_cast<float>(spec.Height);
 
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-        ImGui::SetNextWindowPos(ImVec2(10.0f, 70.0f), ImGuiCond_Always);
-        ImGui::SetNextWindowSize(ImVec2(900.0f, 440.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowPos(ImVec2(Ui(10.0f), Ui(70.0f)), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(Ui(900.0f), Ui(440.0f)), ImGuiCond_Always);
         ImGui::Begin("Scene Viewport", nullptr,
                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoMove |
                          ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse |
@@ -701,10 +760,68 @@ private:
             }
         } else if (ImGui::IsKeyPressed(ImGuiKey_Y, false)) {
             Redo();
+        } else if (ImGui::IsKeyPressed(ImGuiKey_S, false)) {
+            if (io.KeyShift) {
+                OpenSaveAsPopup();
+            } else {
+                SaveScene();
+            }
+        } else if (ImGui::IsKeyPressed(ImGuiKey_O, false)) {
+            RequestOpenSceneDialog();
+        } else if (ImGui::IsKeyPressed(ImGuiKey_N, false)) {
+            RequestNewScene();
+        } else if (ImGui::IsKeyPressed(ImGuiKey_D, false)) {
+            m_HierarchyPanel.DuplicateSelected();
+        } else if (ImGui::IsKeyPressed(ImGuiKey_C, false)) {
+            m_HierarchyPanel.CopySelected();
+        } else if (ImGui::IsKeyPressed(ImGuiKey_V, false)) {
+            m_HierarchyPanel.PasteClipboard();
         }
     }
 
     void DrawSceneDialogs() {
+        if (m_OpenUnsavedPopup) {
+            m_OpenUnsavedPopup = false;
+            ImGui::OpenPopup("Unsaved Changes");
+        }
+        if (ImGui::BeginPopupModal("Unsaved Changes", nullptr,
+                                   ImGuiWindowFlags_AlwaysAutoResize)) {
+            const std::string label =
+                m_CurrentScenePath.empty()
+                    ? std::string("Untitled")
+                    : std::filesystem::path(m_CurrentScenePath).filename().string();
+            ImGui::Text("Scene \"%s\" has unsaved changes.", label.c_str());
+            ImGui::TextDisabled("Do you want to save before continuing?");
+            int decision = 0; // 1 save, 2 discard, 3 cancel
+            if (ImGui::Button("Save")) {
+                decision = 1;
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Don't Save")) {
+                decision = 2;
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel")) {
+                decision = 3;
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndPopup();
+            if (decision == 1) {
+                if (m_CurrentScenePath.empty()) {
+                    OpenSaveAsPopup();
+                } else if (SaveSceneAs(m_CurrentScenePath)) {
+                    ExecutePendingAction();
+                } else {
+                    ClearPendingAction();
+                }
+            } else if (decision == 2) {
+                ExecutePendingAction();
+            } else if (decision == 3) {
+                ClearPendingAction();
+            }
+        }
         if (m_OpenSaveAsPopup) {
             m_OpenSaveAsPopup = false;
             ImGui::OpenPopup("Save Scene As");
@@ -718,7 +835,9 @@ private:
                 const std::string path = m_SaveAsBuffer;
                 ImGui::CloseCurrentPopup();
                 ImGui::EndPopup();
-                SaveSceneAs(path);
+                if (SaveSceneAs(path)) {
+                    ExecutePendingAction();
+                }
                 return;
             }
             ImGui::SameLine();
@@ -772,7 +891,7 @@ private:
                     ImGui::CloseCurrentPopup();
                     ImGui::EndChild();
                     ImGui::EndPopup();
-                    LoadSceneFrom(loadPath);
+                    RequestLoadSceneFrom(loadPath);
                     return;
                 }
             }
@@ -781,7 +900,7 @@ private:
                 const std::string loadPath = m_OpenPathBuffer;
                 ImGui::CloseCurrentPopup();
                 ImGui::EndPopup();
-                LoadSceneFrom(loadPath);
+                RequestLoadSceneFrom(loadPath);
                 return;
             }
             ImGui::SameLine();
@@ -825,9 +944,14 @@ private:
     }
 
     void DrawDebugPanel() {
-        ImGui::SetNextWindowPos(ImVec2(910.0f, 70.0f), ImGuiCond_FirstUseEver);
-        ImGui::SetNextWindowSize(ImVec2(360.0f, 280.0f), ImGuiCond_FirstUseEver);
-        ImGui::Begin("Debug");
+        const ImGuiCond layout = m_DebugRelayout ? ImGuiCond_Always : ImGuiCond_FirstUseEver;
+        ImGui::SetNextWindowPos(ImVec2(Ui(910.0f), Ui(70.0f)), layout);
+        ImGui::SetNextWindowSize(ImVec2(Ui(360.0f), Ui(280.0f)), layout);
+        if (m_RequestedToolsTab >= 0) {
+            ImGui::SetNextWindowFocus();
+        }
+        m_DebugRelayout = false;
+        ImGui::Begin("Tools");
 
         m_AnimationPanel.SetSelectedEntity(m_HierarchyPanel.GetSelectedEntity());
         m_AnimationPanel.SetEditingEnabled(m_PlayState == PlayState::Edit);
@@ -835,7 +959,13 @@ private:
         m_TilemapPanel.SetEditingEnabled(m_PlayState == PlayState::Edit);
 
         if (ImGui::BeginTabBar("##ToolsTabs")) {
-            if (ImGui::BeginTabItem("Debug")) {
+            if (ImGui::BeginTabItem("Debug", nullptr,
+                                    m_RequestedToolsTab == 0
+                                        ? ImGuiTabItemFlags_SetSelected
+                                        : ImGuiTabItemFlags_None)) {
+                if (m_RequestedToolsTab == 0) {
+                    m_RequestedToolsTab = -1;
+                }
                 const auto& stats = m_SceneStats;
                 const auto& textureStats = engine::ResourceManager::GetTextures().GetStats();
                 const auto& shaderStats = engine::ResourceManager::GetShaders().GetStats();
@@ -895,12 +1025,24 @@ private:
                 ImGui::EndTabItem();
             }
 
-            if (ImGui::BeginTabItem("Animation")) {
+            if (ImGui::BeginTabItem("Animation", nullptr,
+                                    m_RequestedToolsTab == 1
+                                        ? ImGuiTabItemFlags_SetSelected
+                                        : ImGuiTabItemFlags_None)) {
+                if (m_RequestedToolsTab == 1) {
+                    m_RequestedToolsTab = -1;
+                }
                 m_AnimationPanel.DrawContents();
                 ImGui::EndTabItem();
             }
 
-            if (ImGui::BeginTabItem("Tilemap")) {
+            if (ImGui::BeginTabItem("Tilemap", nullptr,
+                                    m_RequestedToolsTab == 2
+                                        ? ImGuiTabItemFlags_SetSelected
+                                        : ImGuiTabItemFlags_None)) {
+                if (m_RequestedToolsTab == 2) {
+                    m_RequestedToolsTab = -1;
+                }
                 m_TilemapPanel.DrawContents();
                 ImGui::EndTabItem();
             }
@@ -935,30 +1077,41 @@ private:
         }
 
         if (ImGui::BeginMenu("File")) {
-            if (ImGui::MenuItem("New Scene")) {
-                NewScene();
+            if (ImGui::MenuItem("New Scene", "Ctrl+N")) {
+                RequestNewScene();
             }
-            if (ImGui::MenuItem("Open Scene...")) {
-                m_OpenOpenPopup = true;
+            if (ImGui::MenuItem("Open Scene...", "Ctrl+O")) {
+                RequestOpenSceneDialog();
             }
             if (ImGui::BeginMenu("Recent Scenes", !m_RecentScenes.empty())) {
                 for (const std::string& path : m_RecentScenes) {
                     if (ImGui::MenuItem(path.c_str())) {
-                        LoadSceneFrom(path);
+                        RequestLoadSceneFrom(path);
                     }
                 }
                 ImGui::EndMenu();
             }
             ImGui::Separator();
-            if (ImGui::MenuItem("Save Scene", "F5")) {
+            if (ImGui::MenuItem("Save Scene", "Ctrl+S")) {
                 SaveScene();
             }
-            if (ImGui::MenuItem("Save Scene As...")) {
+            if (ImGui::MenuItem("Save Scene As...", "Ctrl+Shift+S")) {
                 OpenSaveAsPopup();
             }
             if (ImGui::MenuItem("Reload Scene", "F9", false,
                                 !m_CurrentScenePath.empty())) {
-                LoadScene();
+                RequestReloadScene();
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Import Asset...", nullptr, false,
+                                m_PlayState == PlayState::Edit)) {
+                m_ShowAssets = true;
+                m_AssetBrowser.OpenImportDialog();
+            }
+            if (ImGui::MenuItem("New Asset Folder...", nullptr, false,
+                                m_PlayState == PlayState::Edit)) {
+                m_ShowAssets = true;
+                m_AssetBrowser.OpenNewFolderDialog();
             }
             ImGui::Separator();
             if (ImGui::MenuItem("Export Game...", nullptr,
@@ -967,7 +1120,7 @@ private:
             }
             ImGui::Separator();
             if (ImGui::MenuItem("Exit", "ESC")) {
-                engine::Application::Get().Close();
+                RequestExit();
             }
             ImGui::EndMenu();
         }
@@ -983,6 +1136,18 @@ private:
                 Redo();
             }
             ImGui::Separator();
+            if (ImGui::MenuItem("Copy Entity", "Ctrl+C", false,
+                                canEdit && m_HierarchyPanel.GetSelectedEntity().IsValid())) {
+                m_HierarchyPanel.CopySelected();
+            }
+            if (ImGui::MenuItem("Paste Entity", "Ctrl+V", false,
+                                canEdit && m_HierarchyPanel.HasClipboard())) {
+                m_HierarchyPanel.PasteClipboard();
+            }
+            if (ImGui::MenuItem("Duplicate Selected Entity", "Ctrl+D", false,
+                                canEdit && m_HierarchyPanel.GetSelectedEntity().IsValid())) {
+                m_HierarchyPanel.DuplicateSelected();
+            }
             if (ImGui::MenuItem("Delete Selected Entity", "Delete")) {
                 m_HierarchyPanel.DeleteSelected();
             }
@@ -993,6 +1158,10 @@ private:
             if (ImGui::MenuItem("Collision + Entity API Demo", nullptr, false,
                                 m_PlayState == PlayState::Edit)) {
                 CreateCollisionDemo();
+            }
+            if (ImGui::MenuItem("Physics & Scripting API Demo (M28)", nullptr, false,
+                                m_PlayState == PlayState::Edit)) {
+                CreatePhysicsApiDemo();
             }
             ImGui::EndMenu();
         }
@@ -1014,13 +1183,27 @@ private:
 
         if (ImGui::BeginMenu("View")) {
             ImGui::MenuItem("Hierarchy + Inspector", nullptr, &m_ShowHierarchy);
-            ImGui::MenuItem("Debug", nullptr, &m_ShowDebug);
+            ImGui::MenuItem("Tools (Debug / Animation / Tilemap)", nullptr,
+                            &m_ShowDebug);
+            if (ImGui::MenuItem("Animation Editor")) {
+                m_ShowDebug = true;
+                m_RequestedToolsTab = 1;
+            }
             ImGui::MenuItem("Assets", nullptr, &m_ShowAssets);
             ImGui::MenuItem("Console", nullptr, &m_ShowConsole);
             ImGui::MenuItem("Physics Debug", nullptr, &m_ShowPhysicsDebug);
             ImGui::Separator();
             if (ImGui::MenuItem("Reset View", "R")) {
                 ResetCameraView();
+            }
+            ImGui::Separator();
+            engine::Window& window = engine::Application::Get().GetWindow();
+            if (ImGui::MenuItem("Toggle Fullscreen", "F11", window.IsFullscreen())) {
+                window.SetFullscreen(!window.IsFullscreen());
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Reset Layout")) {
+                ResetLayout();
             }
             ImGui::EndMenu();
         }
@@ -1038,7 +1221,7 @@ private:
     void DrawToolbar() {
         ImGui::SetNextWindowPos(ImVec2(0.0f, ImGui::GetFrameHeight()));
         ImGui::SetNextWindowSize(
-            ImVec2(ImGui::GetIO().DisplaySize.x, 42.0f));
+            ImVec2(ImGui::GetIO().DisplaySize.x, Ui(42.0f)));
         const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar |
                                        ImGuiWindowFlags_NoResize |
                                        ImGuiWindowFlags_NoMove |
@@ -1068,7 +1251,7 @@ private:
         }
         ImGui::SameLine();
         if (ImGui::Button("Load")) {
-            m_OpenOpenPopup = true;
+            RequestOpenSceneDialog();
         }
 
         ImGui::SameLine();
@@ -1311,6 +1494,136 @@ private:
         ENGINE_APP_INFO("Scene saved to {} ({} entities)", path,
                         m_Scene->GetEntityCount());
         return true;
+    }
+
+    enum class PendingDocAction { None, NewScene, OpenDialog, OpenPath, Reload, Exit };
+
+    void ClearPendingAction() {
+        m_PendingAction = PendingDocAction::None;
+        m_PendingDocumentPath.clear();
+    }
+
+    void RequestDocumentAction(PendingDocAction action, const std::string& path = {}) {
+        m_PendingAction = action;
+        m_PendingDocumentPath = path;
+        if (m_Dirty && m_PlayState == PlayState::Edit) {
+            m_OpenUnsavedPopup = true;
+        } else {
+            ExecutePendingAction();
+        }
+    }
+
+    void ExecutePendingAction() {
+        const PendingDocAction action = m_PendingAction;
+        const std::string path = m_PendingDocumentPath;
+        ClearPendingAction();
+        switch (action) {
+        case PendingDocAction::NewScene:
+            NewScene();
+            break;
+        case PendingDocAction::OpenDialog:
+            m_OpenOpenPopup = true;
+            break;
+        case PendingDocAction::OpenPath:
+            LoadSceneFrom(path);
+            break;
+        case PendingDocAction::Reload:
+            if (!m_CurrentScenePath.empty()) {
+                LoadSceneFrom(m_CurrentScenePath);
+            }
+            break;
+        case PendingDocAction::Exit:
+            engine::Application::Get().Close();
+            break;
+        case PendingDocAction::None:
+        default:
+            break;
+        }
+    }
+
+    void RequestNewScene() { RequestDocumentAction(PendingDocAction::NewScene); }
+    void RequestOpenSceneDialog() { RequestDocumentAction(PendingDocAction::OpenDialog); }
+    void RequestLoadSceneFrom(const std::string& path) {
+        RequestDocumentAction(PendingDocAction::OpenPath, path);
+    }
+    void RequestReloadScene() { RequestDocumentAction(PendingDocAction::Reload); }
+    void RequestExit() { RequestDocumentAction(PendingDocAction::Exit); }
+
+    void ResetLayout() {
+        m_DebugRelayout = true;
+        m_HierarchyPanel.RequestRelayout();
+        m_AssetBrowser.RequestRelayout();
+        m_Console.RequestRelayout();
+        ENGINE_APP_INFO("Editor layout reset");
+    }
+
+    void UpdateSceneAssetReferences(const std::string& oldPath,
+                                    const std::string& newPath) {
+        if (!m_Scene || oldPath.empty() || newPath.empty() || oldPath == newPath) {
+            return;
+        }
+        auto remap = [&](const std::string& value) -> std::string {
+            if (value == oldPath) {
+                return newPath;
+            }
+            if (value.rfind(oldPath + "/", 0) == 0) {
+                return newPath + value.substr(oldPath.size());
+            }
+            return value;
+        };
+        bool changed = false;
+        auto& registry = m_Scene->GetRegistry();
+        for (auto [handle, sprite] : registry.view<engine::SpriteRenderer>().each()) {
+            (void)handle;
+            if (!sprite.Texture.IsValid()) {
+                continue;
+            }
+            const std::string current =
+                engine::ResourceManager::GetTexturePath(sprite.Texture);
+            const std::string updated = remap(current);
+            if (updated != current && !updated.empty()) {
+                sprite.Texture = engine::ResourceManager::LoadTexture(updated);
+                changed = true;
+            }
+        }
+        for (auto [handle, tilemap] : registry.view<engine::Tilemap>().each()) {
+            (void)handle;
+            const std::string updated = remap(tilemap.TexturePath);
+            if (updated != tilemap.TexturePath) {
+                tilemap.TexturePath = updated;
+                tilemap.Texture = engine::ResourceManager::LoadTexture(updated);
+                changed = true;
+            }
+        }
+        for (auto [handle, script] : registry.view<engine::ScriptComponent>().each()) {
+            (void)handle;
+            const std::string updated = remap(script.ScriptPath);
+            if (updated != script.ScriptPath) {
+                script.ScriptPath = updated;
+                script.Started = false;
+                changed = true;
+            }
+        }
+        for (auto [handle, audio] : registry.view<engine::AudioSource>().each()) {
+            (void)handle;
+            const std::string updated = remap(audio.ClipPath);
+            if (updated != audio.ClipPath) {
+                audio.ClipPath = updated;
+                changed = true;
+            }
+        }
+        for (auto [handle, prefab] : registry.view<engine::PrefabInstance>().each()) {
+            (void)handle;
+            const std::string updated = remap(prefab.PrefabPath);
+            if (updated != prefab.PrefabPath) {
+                prefab.PrefabPath = updated;
+                changed = true;
+            }
+        }
+        if (changed) {
+            m_Dirty = true;
+            ENGINE_APP_INFO("Updated scene asset references: {} -> {}", oldPath, newPath);
+        }
     }
 
     void LoadScene() {
@@ -1720,6 +2033,65 @@ private:
         ENGINE_APP_INFO("Collision demo loaded: press Play (CrateA lands, CrateB enters GemTrigger)");
     }
 
+    void CreatePhysicsApiDemo() {
+        NewScene();
+
+        auto addCircle = [this](const char* name, float x, float y, float radius,
+                                const glm::vec4& color, int layer, engine::u32 mask) {
+            engine::Entity entity = m_Scene->CreateEntity(name);
+            auto& transform = entity.AddComponent<engine::Transform>();
+            transform.Position = {x, y, 1.0f};
+            transform.Scale = {radius * 2.0f, radius * 2.0f};
+            auto& sprite = entity.AddComponent<engine::SpriteRenderer>();
+            sprite.Texture = m_Texture;
+            sprite.Color = color;
+            auto& body = entity.AddComponent<engine::Rigidbody2D>();
+            body.Type = engine::RigidbodyType::Dynamic;
+            auto& collider = entity.AddComponent<engine::CircleCollider2D>();
+            collider.Radius = radius;
+            collider.Layer = layer;
+            collider.Mask = mask;
+            return entity;
+        };
+
+        // 地面(layer 1),所有 layer 1/2 的圓形都會落下碰撞。
+        engine::Entity ground = m_Scene->CreateEntity("M28Ground");
+        auto& groundTransform = ground.AddComponent<engine::Transform>();
+        groundTransform.Position = {0.0f, -1.0f, 0.5f};
+        groundTransform.Scale = {4.0f, 0.2f};
+        auto& groundSprite = ground.AddComponent<engine::SpriteRenderer>();
+        groundSprite.Texture = m_Texture;
+        groundSprite.Color = {0.45f, 0.48f, 0.55f, 1.0f};
+        ground.AddComponent<engine::Rigidbody2D>().Type = engine::RigidbodyType::Static;
+        auto& groundCollider = ground.AddComponent<engine::BoxCollider2D>();
+        groundCollider.Size = {4.0f, 0.2f};
+        groundCollider.Layer = 1;
+        groundCollider.Mask = 0xFFu;
+
+        addCircle("BallA", -0.7f, 1.6f, 0.25f, {1.0f, 0.45f, 0.40f, 1.0f}, 1, 0x3u);
+        addCircle("BallB", 0.8f, 2.0f, 0.35f, {0.40f, 0.70f, 1.0f, 1.0f}, 2, 0x3u);
+        // 只和 layer 3 碰撞,因此會穿過地面,示範 Mask 過濾。
+        addCircle("Ghost", 0.0f, 2.6f, 0.18f, {0.75f, 0.55f, 1.0f, 0.55f}, 1, 0x4u);
+
+        for (int i = 0; i < 2; ++i) {
+            engine::Entity enemy = m_Scene->CreateEntity("Enemy");
+            auto& transform = enemy.AddComponent<engine::Transform>();
+            transform.Position = {1.4f + 0.35f * static_cast<float>(i), 1.0f, 0.2f};
+            auto& sprite = enemy.AddComponent<engine::SpriteRenderer>();
+            sprite.Texture = m_Texture;
+            sprite.Color = {1.0f, 0.85f, 0.30f, 1.0f};
+        }
+
+        engine::Entity controller = m_Scene->CreateEntity("M28Demo");
+        controller.AddComponent<engine::Transform>().Position = {0.0f, 0.0f, 3.0f};
+        auto& script = controller.AddComponent<engine::ScriptComponent>();
+        script.ScriptPath = "scripts/physics_api_demo.lua";
+
+        m_HierarchyPanel.SetScene(m_Scene.get());
+        m_Dirty = true;
+        ENGINE_APP_INFO("M28 demo loaded: press Play (Raycast/Overlap/events/timers/physics API)");
+    }
+
     void CreateTextures() {
         // 同一個路徑載入兩次:第二次應命中快取,不會再建立 GPU 貼圖。
         m_Texture = engine::ResourceManager::LoadTexture("textures/checker.png");
@@ -1838,6 +2210,13 @@ private:
     bool m_OpenOpenPopup = false;
     bool m_OpenSaveAsPopup = false;
     bool m_OpenExportPopup = false;
+    ImGuiStyle m_BaseImGuiStyle;
+    float m_UiScale = 1.0f;
+    bool m_DebugRelayout = false;
+    int m_RequestedToolsTab = -1;
+    bool m_OpenUnsavedPopup = false;
+    PendingDocAction m_PendingAction = PendingDocAction::None;
+    std::string m_PendingDocumentPath;
     char m_ExportDirBuffer[256] = "export/Game";
     char m_ExportTitleBuffer[128] = "My Game";
     std::string m_ExportStatus;
@@ -1885,7 +2264,7 @@ public:
 
 engine::Scope<engine::Application> engine::CreateApplication() {
     auto app = engine::MakeScope<engine::Application>(
-        engine::WindowDesc{.Title = "Sandbox - M26", .Width = 1280, .Height = 720});
+        engine::WindowDesc{.Title = "Sandbox - M28", .Width = 1280, .Height = 720});
 
     app->EnableImGui();
     app->PushLayer(engine::MakeScope<EscapeWatchLayer>());

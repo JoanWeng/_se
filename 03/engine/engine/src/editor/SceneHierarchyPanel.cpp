@@ -7,6 +7,7 @@
 #include <engine/scene/SceneSerializer.h>
 #include <engine/audio/AudioEngine.h>
 #include <engine/resource/ResourceManager.h>
+#include <engine/renderer/Texture2D.h>
 #include <engine/scene/Components.h>
 #include <engine/scene/Scene.h>
 #include <engine/scene/systems/AnimationSystem.h>
@@ -56,6 +57,14 @@ void SceneHierarchyPanel::SetScene(Scene* scene) {
     m_Scene = scene;
     ResetInteractionState();
     ClearSelection();
+}
+
+void SceneHierarchyPanel::SetUiScale(float scale) {
+    if (scale <= 0.0f || scale == m_UiScale) {
+        return;
+    }
+    m_UiScale = scale;
+    m_Relayout = true;
 }
 
 void SceneHierarchyPanel::ClearSelection() {
@@ -119,6 +128,71 @@ void SceneHierarchyPanel::DeleteSelected() {
     }
 }
 
+void SceneHierarchyPanel::DuplicateSelected() {
+    if (m_Selected.IsValid()) {
+        DuplicateEntity(m_Selected);
+    }
+}
+
+void SceneHierarchyPanel::CopySelected() {
+    if (!m_Selected.IsValid() || !m_Scene) {
+        return;
+    }
+    std::string text;
+    if (Prefab::CopyToString(*m_Scene, m_Selected, text)) {
+        m_ClipboardText = std::move(text);
+        ENGINE_CORE_INFO("Copied entity '{}'",
+                         m_Selected.HasComponent<Tag>()
+                             ? m_Selected.GetComponent<Tag>().Name
+                             : std::string{"Entity"});
+    }
+}
+
+void SceneHierarchyPanel::PasteClipboard() {
+    if (!m_Scene || m_ClipboardText.empty()) {
+        return;
+    }
+    Entity parent{};
+    if (m_Selected.IsValid() && m_Selected.GetScene() == m_Scene) {
+        // 貼上為選取 Entity 的子節點;若只想貼到頂層,先取消選取。
+        parent = m_Selected;
+    }
+    PasteInto(parent);
+}
+
+void SceneHierarchyPanel::PasteInto(Entity parent) {
+    if (!m_Scene || m_ClipboardText.empty()) {
+        return;
+    }
+    const std::string before = CaptureScene();
+    Entity pasted = Prefab::PasteFromString(*m_Scene, m_ClipboardText,
+                                            parent.IsValid() ? parent : Entity{});
+    if (!pasted.IsValid()) {
+        return;
+    }
+    m_Selected = pasted;
+    CommitEdit("Paste Entity", before);
+    ENGINE_CORE_INFO("Pasted entity '{}'",
+                     pasted.HasComponent<Tag>() ? pasted.GetComponent<Tag>().Name
+                                                : std::string{"Entity"});
+}
+
+void SceneHierarchyPanel::DuplicateEntity(Entity entity) {
+    if (!entity.IsValid() || !m_Scene || entity.GetScene() != m_Scene) {
+        return;
+    }
+    const std::string before = CaptureScene();
+    Entity copy = Prefab::Duplicate(*m_Scene, entity);
+    if (!copy.IsValid()) {
+        return;
+    }
+    m_Selected = copy;
+    CommitEdit("Duplicate Entity", before);
+    ENGINE_CORE_INFO("Duplicated entity '{}'", entity.HasComponent<Tag>()
+                                                   ? entity.GetComponent<Tag>().Name
+                                                   : std::string{"Entity"});
+}
+
 void SceneHierarchyPanel::OnImGuiRender() {
     if (!m_Scene) {
         return;
@@ -130,6 +204,7 @@ void SceneHierarchyPanel::OnImGuiRender() {
 
     DrawHierarchy();
     DrawInspector();
+    m_Relayout = false;
 
     if (m_DeleteRequested.IsValid() && m_DeleteRequested.GetScene() == m_Scene) {
         const std::string before = CaptureScene();
@@ -258,6 +333,12 @@ void SceneHierarchyPanel::AddComponentMenu() {
         any = true;
         addComponent("BoxCollider2D", [this] { m_Selected.AddComponent<BoxCollider2D>(); });
     }
+    if (!m_Selected.HasComponent<CircleCollider2D>()) {
+        any = true;
+        addComponent("CircleCollider2D", [this] {
+            m_Selected.AddComponent<CircleCollider2D>();
+        });
+    }
     if (!m_Selected.HasComponent<ScriptComponent>()) {
         any = true;
         addComponent("ScriptComponent", [this] { m_Selected.AddComponent<ScriptComponent>(); });
@@ -295,8 +376,9 @@ void SceneHierarchyPanel::AddComponentMenu() {
 }
 
 void SceneHierarchyPanel::DrawHierarchy() {
-    ImGui::SetNextWindowPos(ImVec2(10.0f, 520.0f), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(430.0f, 190.0f), ImGuiCond_FirstUseEver);
+    const ImGuiCond layout = m_Relayout ? ImGuiCond_Always : ImGuiCond_FirstUseEver;
+    ImGui::SetNextWindowPos(ImVec2(10.0f * m_UiScale, 520.0f * m_UiScale), layout);
+    ImGui::SetNextWindowSize(ImVec2(430.0f * m_UiScale, 190.0f * m_UiScale), layout);
     ImGui::Begin("Hierarchy");
 
     if (ImGui::Button("+ Add Entity")) {
@@ -459,6 +541,18 @@ void SceneHierarchyPanel::DrawEntityContextMenu(Entity entity) {
         CommitEdit("Clear Parent", before);
     }
 
+    if (ImGui::MenuItem("Copy", "Ctrl+C")) {
+        m_Selected = entity;
+        CopySelected();
+    }
+    if (ImGui::MenuItem("Paste as Child", "Ctrl+V", false,
+                        !m_ClipboardText.empty())) {
+        PasteInto(entity);
+    }
+    if (ImGui::MenuItem("Duplicate", "Ctrl+D")) {
+        DuplicateEntity(entity);
+    }
+
     if (ImGui::MenuItem("Save as Prefab")) {
         SaveEntityAsPrefab(entity);
     }
@@ -472,8 +566,9 @@ void SceneHierarchyPanel::DrawEntityContextMenu(Entity entity) {
 }
 
 void SceneHierarchyPanel::DrawInspector() {
-    ImGui::SetNextWindowPos(ImVec2(450.0f, 520.0f), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(440.0f, 190.0f), ImGuiCond_FirstUseEver);
+    const ImGuiCond layout = m_Relayout ? ImGuiCond_Always : ImGuiCond_FirstUseEver;
+    ImGui::SetNextWindowPos(ImVec2(450.0f * m_UiScale, 520.0f * m_UiScale), layout);
+    ImGui::SetNextWindowSize(ImVec2(440.0f * m_UiScale, 190.0f * m_UiScale), layout);
     ImGui::Begin("Inspector");
 
     if (!m_Selected.IsValid()) {
@@ -575,10 +670,40 @@ void SceneHierarchyPanel::DrawInspector() {
             }
             TrackItem("Edit Texture Path", clickBefore);
 
-            ImGui::Text("Texture: %s", sprite->Texture.IsValid() ? "assigned" : "none");
+            if (sprite->Texture.IsValid()) {
+                const float previewMax = 120.0f * m_UiScale;
+                const u32 rendererID = sprite->Texture->GetRendererID();
+                const u32 texWidth = std::max<u32>(1, sprite->Texture->GetWidth());
+                const u32 texHeight = std::max<u32>(1, sprite->Texture->GetHeight());
+                const float previewScale =
+                    std::min(previewMax / static_cast<float>(texWidth),
+                             previewMax / static_cast<float>(texHeight));
+                if (rendererID != 0) {
+                    ImGui::Image((ImTextureID)(intptr_t)rendererID,
+                                 ImVec2(texWidth * previewScale,
+                                        texHeight * previewScale));
+                    if (ImGui::IsItemHovered() && ImGui::BeginTooltip()) {
+                        ImGui::Text("%s", path.c_str());
+                        ImGui::Text("%u x %u", sprite->Texture->GetWidth(),
+                                    sprite->Texture->GetHeight());
+                        ImGui::EndTooltip();
+                    }
+                    ImGui::SameLine();
+                }
+                ImGui::BeginGroup();
+                ImGui::TextDisabled("Source image");
+                ImGui::TextWrapped("%s",
+                                   std::filesystem::path(path).filename().string().c_str());
+                ImGui::Text("%u x %u", sprite->Texture->GetWidth(),
+                            sprite->Texture->GetHeight());
+                ImGui::TextDisabled("%s", path.c_str());
+                ImGui::EndGroup();
+            } else {
+                ImGui::TextDisabled("No image assigned.");
+            }
 
-            // 從 Assets 面板拖曳貼圖到這裡即可指派。
-            ImGui::Button("Drop texture here");
+            // 從 Assets 面板拖曳貼圖到這裡(或下面的預覽區)即可指派。
+            ImGui::Button("Drop texture here / preview");
             if (ImGui::BeginDragDropTarget()) {
                 if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(
                         AssetBrowserPanel::kAssetPathPayload)) {
@@ -596,6 +721,37 @@ void SceneHierarchyPanel::DrawInspector() {
                 const std::string before = CaptureScene();
                 m_Selected.RemoveComponent<SpriteRenderer>();
                 CommitEdit("Remove Component: SpriteRenderer", before);
+            }
+        }
+    }
+
+    if (auto* animator = registry.try_get<Animator>(m_Selected.GetHandle())) {
+        if (ImGui::CollapsingHeader("Animator", ImGuiTreeNodeFlags_DefaultOpen)) {
+            if (animator->Clips.empty()) {
+                ImGui::TextDisabled("No clips yet.");
+            } else {
+                const int clipIndex = std::clamp(
+                    animator->CurrentClip, 0, static_cast<int>(animator->Clips.size()) - 1);
+                const AnimationClip& clip = animator->Clips[clipIndex];
+                ImGui::Text("Current clip: %s", clip.Name.c_str());
+                ImGui::TextDisabled("%d clip(s) | frames %d-%d | %.1f FPS | %s",
+                                    static_cast<int>(animator->Clips.size()),
+                                    clip.FirstFrame,
+                                    clip.FirstFrame + std::max(1, clip.FrameCount) - 1,
+                                    clip.FramesPerSecond,
+                                    animator->Playing ? "playing" : "paused");
+            }
+            if (ImGui::Button("Open Animation Editor")) {
+                if (m_OnOpenAnimationEditor) {
+                    m_OnOpenAnimationEditor();
+                }
+            }
+            ImGui::SameLine();
+            ImGui::TextDisabled("Tools window > Animation tab");
+            if (ImGui::Button("Remove##Animator")) {
+                const std::string before = CaptureScene();
+                m_Selected.RemoveComponent<Animator>();
+                CommitEdit("Remove Component: Animator", before);
             }
         }
     }
@@ -719,21 +875,6 @@ void SceneHierarchyPanel::DrawInspector() {
         }
     }
 
-    if (auto* animator = registry.try_get<Animator>(m_Selected.GetHandle())) {
-        if (ImGui::CollapsingHeader("Animator", ImGuiTreeNodeFlags_DefaultOpen)) {
-            ImGui::Text("Clips: %zu | current: %d", animator->Clips.size(),
-                        animator->CurrentClip);
-            ImGui::Text("Frame: %d | %s", animator->CurrentFrame,
-                        animator->Playing ? "playing" : "paused");
-            ImGui::TextDisabled("Edit clips in Tools > Animation tab.");
-            if (ImGui::Button("Remove##Animator")) {
-                const std::string before = CaptureScene();
-                m_Selected.RemoveComponent<Animator>();
-                CommitEdit("Remove Component: Animator", before);
-            }
-        }
-    }
-
     if (auto* tilemap = registry.try_get<Tilemap>(m_Selected.GetHandle())) {
         if (ImGui::CollapsingHeader("Tilemap", ImGuiTreeNodeFlags_DefaultOpen)) {
             ImGui::Text("Map: %d x %d | tile %.2f", tilemap->Width, tilemap->Height,
@@ -766,10 +907,76 @@ void SceneHierarchyPanel::DrawInspector() {
             if (collider->IsTrigger) {
                 ImGui::TextDisabled("Trigger: no physical blocking; Lua gets OnTrigger*.");
             }
+            ImGui::DragInt("Collision Layer", &collider->Layer, 0.1f, 1, 8);
+            if (ImGui::IsItemDeactivatedAfterEdit()) {
+                collider->Layer = std::clamp(collider->Layer, 1, 8);
+            }
+            TrackItem("Edit Collider Layer", clickBefore);
+            ImGui::TextDisabled("Collides with layers:");
+            for (int layer = 0; layer < 8; ++layer) {
+                if (layer % 4 != 0) {
+                    ImGui::SameLine();
+                }
+                bool enabled = (collider->Mask & (1u << layer)) != 0;
+                const std::string label = "L" + std::to_string(layer + 1) +
+                                          "##BoxMask";
+                if (ImGui::Checkbox(label.c_str(), &enabled)) {
+                    if (enabled) {
+                        collider->Mask |= (1u << layer);
+                    } else {
+                        collider->Mask &= ~(1u << layer);
+                    }
+                    TrackItem("Edit Collider Mask", clickBefore);
+                }
+            }
             if (ImGui::Button("Remove##BoxCollider2D")) {
                 const std::string before = CaptureScene();
                 m_Selected.RemoveComponent<BoxCollider2D>();
                 CommitEdit("Remove Component: BoxCollider2D", before);
+            }
+        }
+    }
+
+    if (auto* collider = registry.try_get<CircleCollider2D>(m_Selected.GetHandle())) {
+        if (ImGui::CollapsingHeader("CircleCollider2D", ImGuiTreeNodeFlags_DefaultOpen)) {
+            ImGui::DragFloat("Radius", &collider->Radius, 0.01f, 0.001f, 100.0f);
+            TrackItem("Edit Circle Radius", clickBefore);
+            ImGui::DragFloat2("Offset", &collider->Offset.x, 0.01f);
+            TrackItem("Edit Circle Offset", clickBefore);
+            ImGui::DragFloat("Density", &collider->Density, 0.01f, 0.0f, 100.0f);
+            TrackItem("Edit Circle Density", clickBefore);
+            ImGui::DragFloat("Friction", &collider->Friction, 0.01f, 0.0f, 1.0f);
+            TrackItem("Edit Circle Friction", clickBefore);
+            ImGui::DragFloat("Restitution", &collider->Restitution, 0.01f, 0.0f, 1.0f);
+            TrackItem("Edit Circle Restitution", clickBefore);
+            ImGui::Checkbox("Is Trigger", &collider->IsTrigger);
+            TrackItem("Edit Circle Is Trigger", clickBefore);
+            ImGui::DragInt("Collision Layer", &collider->Layer, 0.1f, 1, 8);
+            if (ImGui::IsItemDeactivatedAfterEdit()) {
+                collider->Layer = std::clamp(collider->Layer, 1, 8);
+            }
+            TrackItem("Edit Circle Layer", clickBefore);
+            ImGui::TextDisabled("Collides with layers:");
+            for (int layer = 0; layer < 8; ++layer) {
+                if (layer % 4 != 0) {
+                    ImGui::SameLine();
+                }
+                bool enabled = (collider->Mask & (1u << layer)) != 0;
+                const std::string label = "L" + std::to_string(layer + 1) +
+                                          "##CircleMask";
+                if (ImGui::Checkbox(label.c_str(), &enabled)) {
+                    if (enabled) {
+                        collider->Mask |= (1u << layer);
+                    } else {
+                        collider->Mask &= ~(1u << layer);
+                    }
+                    TrackItem("Edit Circle Mask", clickBefore);
+                }
+            }
+            if (ImGui::Button("Remove##CircleCollider2D")) {
+                const std::string before = CaptureScene();
+                m_Selected.RemoveComponent<CircleCollider2D>();
+                CommitEdit("Remove Component: CircleCollider2D", before);
             }
         }
     }

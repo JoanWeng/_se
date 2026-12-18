@@ -34,6 +34,10 @@ public:
     virtual void SetVSync(bool enabled) = 0;
     virtual bool IsVSync() const = 0;
 
+    // 切換桌面全螢幕;離開全螢幕時回到原本的視窗位置與大小。
+    virtual void SetFullscreen(bool enabled) = 0;
+    virtual bool IsFullscreen() const = 0;
+
     virtual void* NativeHandle() const = 0;
 
     // 平台 context 物件(GLFWwindow*),供 GraphicsContext 初始化用。

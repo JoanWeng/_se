@@ -117,3 +117,11 @@ target_link_libraries(CollisionScriptTests PRIVATE Engine)
 engine_target_warnings(CollisionScriptTests)
 
 add_test(NAME CollisionScriptTests COMMAND CollisionScriptTests)
+
+add_executable(ImportTests ImportTests.cpp)
+
+target_link_libraries(ImportTests PRIVATE Engine)
+
+engine_target_warnings(ImportTests)
+
+add_test(NAME ImportTests COMMAND ImportTests)

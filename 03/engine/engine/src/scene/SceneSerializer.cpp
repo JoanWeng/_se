@@ -187,7 +187,23 @@ bool SceneSerializer::SerializeToString(std::string& outText) const {
             jsonCollider["friction"] = collider.Friction;
             jsonCollider["restitution"] = collider.Restitution;
             jsonCollider["trigger"] = collider.IsTrigger;
+            jsonCollider["layer"] = collider.Layer;
+            jsonCollider["mask"] = collider.Mask;
             entry["boxCollider2d"] = std::move(jsonCollider);
+        }
+
+        if (entity.HasComponent<CircleCollider2D>()) {
+            const auto& collider = entity.GetComponent<CircleCollider2D>();
+            json jsonCollider;
+            jsonCollider["radius"] = collider.Radius;
+            jsonCollider["offset"] = ToJson(collider.Offset);
+            jsonCollider["density"] = collider.Density;
+            jsonCollider["friction"] = collider.Friction;
+            jsonCollider["restitution"] = collider.Restitution;
+            jsonCollider["trigger"] = collider.IsTrigger;
+            jsonCollider["layer"] = collider.Layer;
+            jsonCollider["mask"] = collider.Mask;
+            entry["circleCollider2d"] = std::move(jsonCollider);
         }
 
         if (entity.HasComponent<ScriptComponent>()) {
@@ -409,6 +425,24 @@ bool SceneSerializer::DeserializeFromString(const std::string& text) {
                 collider.Restitution =
                     jsonCollider.value("restitution", collider.Restitution);
                 collider.IsTrigger = jsonCollider.value("trigger", collider.IsTrigger);
+                collider.Layer = std::clamp(jsonCollider.value("layer", collider.Layer), 1, 8);
+                collider.Mask = jsonCollider.value("mask", collider.Mask);
+            }
+
+            if (entry.contains("circleCollider2d")) {
+                const json& jsonCollider = entry["circleCollider2d"];
+                auto& collider = entity.AddComponent<CircleCollider2D>();
+                collider.Radius = jsonCollider.value("radius", collider.Radius);
+                if (jsonCollider.contains("offset")) {
+                    collider.Offset = Vec2FromJson(jsonCollider["offset"], collider.Offset);
+                }
+                collider.Density = jsonCollider.value("density", collider.Density);
+                collider.Friction = jsonCollider.value("friction", collider.Friction);
+                collider.Restitution =
+                    jsonCollider.value("restitution", collider.Restitution);
+                collider.IsTrigger = jsonCollider.value("trigger", collider.IsTrigger);
+                collider.Layer = std::clamp(jsonCollider.value("layer", collider.Layer), 1, 8);
+                collider.Mask = jsonCollider.value("mask", collider.Mask);
             }
 
             if (entry.contains("parent") && entry["parent"].is_string()) {

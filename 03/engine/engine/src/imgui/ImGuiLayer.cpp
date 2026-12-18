@@ -19,7 +19,7 @@ void ImGuiLayer::OnAttach() {
 
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-    io.IniFilename = nullptr; // 不在工作目錄留下 imgui.ini
+    io.IniFilename = "editor-layout.ini"; // 記住面板位置/大小,下次啟動還原
 
     ImGui::StyleColorsDark();
 

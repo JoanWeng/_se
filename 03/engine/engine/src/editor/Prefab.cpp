@@ -38,6 +38,9 @@ void CopyComponents(const Entity& source, Entity& target, bool includeID) {
         sprite.Color = sourceSprite.Color;
         sprite.Texture = sourceSprite.Texture;
         sprite.TilingFactor = sourceSprite.TilingFactor;
+        sprite.Columns = sourceSprite.Columns;
+        sprite.Rows = sourceSprite.Rows;
+        sprite.TexCoords = sourceSprite.TexCoords;
     }
     if (source.HasComponent<CameraComponent>()) {
         auto& camera = target.AddComponent<CameraComponent>();
@@ -63,9 +66,16 @@ void CopyComponents(const Entity& source, Entity& target, bool includeID) {
     if (source.HasComponent<BoxCollider2D>()) {
         target.AddComponent<BoxCollider2D>() = source.GetComponent<BoxCollider2D>();
     }
+    if (source.HasComponent<CircleCollider2D>()) {
+        target.AddComponent<CircleCollider2D>() = source.GetComponent<CircleCollider2D>();
+    }
     if (source.HasComponent<ScriptComponent>()) {
         auto& script = target.AddComponent<ScriptComponent>();
         script.ScriptPath = source.GetComponent<ScriptComponent>().ScriptPath;
+        script.Started = false;
+        script.RuntimeRef = -1;
+        script.LastModifiedTime = 0.0;
+        script.LastFileSize = 0;
     }
     if (source.HasComponent<Animator>()) {
         target.AddComponent<Animator>() = source.GetComponent<Animator>();
@@ -113,8 +123,10 @@ void DestroySubtree(Scene& scene, Entity entity) {
 
 } // namespace
 
-bool Prefab::SaveFromEntity(Scene& scene, Entity root, const std::string& filePath) {
-    if (!root.IsValid() || root.GetScene() != &scene || filePath.empty()) {
+bool Prefab::CopyToString(Scene& scene, Entity root, std::string& outText) {
+    outText.clear();
+    if (!root.IsValid() || root.GetScene() != &scene ||
+        !root.HasComponent<ID>() || !root.HasComponent<Tag>()) {
         return false;
     }
 
@@ -143,31 +155,42 @@ bool Prefab::SaveFromEntity(Scene& scene, Entity root, const std::string& filePa
     }
 
     SceneSerializer serializer(temp);
-    std::string text;
-    if (!serializer.SerializeToString(text)) {
-        ENGINE_CORE_ERROR("Failed to serialize prefab '{}'", filePath);
+    if (!serializer.SerializeToString(outText)) {
         return false;
     }
-
     json rootJson;
     try {
-        rootJson = json::parse(text);
-    } catch (const json::exception& error) {
-        ENGINE_CORE_ERROR("Failed to build prefab '{}': {}", filePath, error.what());
+        rootJson = json::parse(outText);
+    } catch (const json::exception&) {
+        outText.clear();
         return false;
     }
     rootJson["prefabRoot"] = root.GetComponent<ID>().Value.ToString();
     rootJson["prefabName"] = root.GetComponent<Tag>().Name;
+    outText = rootJson.dump(2);
+    return true;
+}
 
+bool Prefab::SaveFromEntity(Scene& scene, Entity root, const std::string& filePath) {
+    if (filePath.empty()) {
+        return false;
+    }
+    std::string text;
+    if (!CopyToString(scene, root, text)) {
+        ENGINE_CORE_ERROR("Failed to serialize prefab '{}'", filePath);
+        return false;
+    }
     const std::filesystem::path path(filePath);
     if (path.has_parent_path()) {
         std::error_code error;
         std::filesystem::create_directories(path.parent_path(), error);
     }
-    if (!FileSystem::WriteTextFile(filePath, rootJson.dump(2))) {
+    if (!FileSystem::WriteTextFile(filePath, text)) {
         ENGINE_CORE_ERROR("Failed to write prefab '{}'", filePath);
         return false;
     }
+    std::vector<Entity> subtree;
+    CollectSubtree(scene, root, subtree);
     ENGINE_APP_INFO("Prefab saved: {} ({} entities)", filePath, subtree.size());
     return true;
 }
@@ -241,6 +264,114 @@ Entity Prefab::Instantiate(Scene& scene, const std::string& filePath,
     }
     ENGINE_APP_INFO("Prefab instantiated: {} ({} entities)", filePath, created.size());
     return root;
+}
+
+Entity Prefab::Duplicate(Scene& scene, Entity root) {
+    if (!root.IsValid() || root.GetScene() != &scene) {
+        return {};
+    }
+    std::vector<Entity> subtree;
+    CollectSubtree(scene, root, subtree);
+    const Entity parent = scene.GetParent(root);
+
+    std::unordered_map<u32, Entity> copied;
+    Entity newRoot;
+    for (const Entity& source : subtree) {
+        const std::string name =
+            source.HasComponent<Tag>() ? source.GetComponent<Tag>().Name : "Entity";
+        Entity copy = scene.CreateEntity(name);
+        CopyComponents(source, copy, false);
+        if (source == root) {
+            newRoot = copy;
+            if (copy.HasComponent<Transform>()) {
+                copy.GetComponent<Transform>().Position.x += 0.25f;
+            }
+        }
+        copied.emplace(static_cast<u32>(source.GetHandle()), copy);
+    }
+    for (const Entity& source : subtree) {
+        if (source == root) {
+            continue;
+        }
+        const auto childIt = copied.find(static_cast<u32>(source.GetHandle()));
+        if (childIt == copied.end()) {
+            continue;
+        }
+        const Entity sourceParent = scene.GetParent(source);
+        const auto parentIt = copied.find(static_cast<u32>(sourceParent.GetHandle()));
+        if (parentIt != copied.end()) {
+            scene.SetParent(childIt->second, parentIt->second);
+        } else if (!sourceParent.IsValid()) {
+            scene.SetParent(childIt->second, newRoot);
+        }
+    }
+    if (parent.IsValid() && newRoot.IsValid()) {
+        scene.SetParent(newRoot, parent);
+    }
+    return newRoot;
+}
+
+Entity Prefab::PasteFromString(Scene& scene, const std::string& text,
+                               Entity parent) {
+    if (text.empty()) {
+        return {};
+    }
+    json rootJson;
+    try {
+        rootJson = json::parse(text);
+    } catch (const json::exception&) {
+        return {};
+    }
+    if (!rootJson.contains("prefabRoot") || !rootJson["prefabRoot"].is_string()) {
+        return {};
+    }
+    const UUID rootID = UUID::FromString(rootJson["prefabRoot"].get<std::string>());
+    Scene temp;
+    SceneSerializer serializer(temp);
+    if (!serializer.DeserializeFromString(text)) {
+        return {};
+    }
+    Entity rootSource = temp.GetEntityByUUID(rootID);
+    if (!rootSource.IsValid()) {
+        return {};
+    }
+
+    std::unordered_map<u32, Entity> created;
+    for (auto [handle, tag] : temp.GetRegistry().view<Tag>().each()) {
+        Entity source{handle, &temp};
+        const UUID newID = UUID::Generate();
+        Entity createdEntity = scene.CreateEntityWithUUID(newID, tag.Name);
+        CopyComponents(source, createdEntity, false);
+        created.emplace(static_cast<u32>(handle), createdEntity);
+    }
+    for (auto [handle, tag] : temp.GetRegistry().view<Tag>().each()) {
+        (void)tag;
+        Entity source{handle, &temp};
+        if (source == rootSource) {
+            continue;
+        }
+        const Entity sourceParent = temp.GetParent(source);
+        if (!sourceParent.IsValid()) {
+            continue;
+        }
+        const auto childIt = created.find(static_cast<u32>(handle));
+        const auto parentIt = created.find(static_cast<u32>(sourceParent.GetHandle()));
+        if (childIt != created.end() && parentIt != created.end()) {
+            scene.SetParent(childIt->second, parentIt->second);
+        }
+    }
+    const auto rootIt = created.find(static_cast<u32>(rootSource.GetHandle()));
+    if (rootIt == created.end()) {
+        return {};
+    }
+    Entity newRoot = rootIt->second;
+    if (parent.IsValid() && parent.GetScene() == &scene) {
+        scene.SetParent(newRoot, parent);
+    }
+    if (newRoot.HasComponent<Transform>()) {
+        newRoot.GetComponent<Transform>().Position.x += 0.25f;
+    }
+    return newRoot;
 }
 
 Entity Prefab::ReloadInstance(Scene& scene, Entity instanceRoot) {

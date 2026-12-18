@@ -158,6 +158,11 @@ public:
                 engine::Application::Get().Close();
                 return true;
             }
+            if (e.GetKeyCode() == engine::KeyCode::F11) {
+                engine::Window& window = engine::Application::Get().GetWindow();
+                window.SetFullscreen(!window.IsFullscreen());
+                return true;
+            }
             if (e.GetKeyCode() == engine::KeyCode::Space ||
                 e.GetKeyCode() == engine::KeyCode::P) {
                 m_Paused = !m_Paused;

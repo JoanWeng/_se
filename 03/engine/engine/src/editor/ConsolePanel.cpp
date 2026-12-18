@@ -47,8 +47,10 @@ bool ContainsIgnoreCase(const std::string& haystack, const std::string& needle) 
 } // namespace
 
 void ConsolePanel::OnImGuiRender() {
-    ImGui::SetNextWindowPos(ImVec2(910.0f, 520.0f), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(360.0f, 190.0f), ImGuiCond_FirstUseEver);
+    const ImGuiCond layout = m_Relayout ? ImGuiCond_Always : ImGuiCond_FirstUseEver;
+    ImGui::SetNextWindowPos(ImVec2(910.0f * m_UiScale, 520.0f * m_UiScale), layout);
+    ImGui::SetNextWindowSize(ImVec2(360.0f * m_UiScale, 190.0f * m_UiScale), layout);
+    m_Relayout = false;
     ImGui::Begin("Console");
 
     ImGui::Checkbox("Auto-scroll", &m_AutoScroll);

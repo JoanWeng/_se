@@ -167,11 +167,57 @@ void TestPrefabSaveInstantiateAndReload() {
     std::filesystem::remove(sceneDumpPath, error);
 }
 
+void TestDuplicateAndClipboard() {
+    Scene scene;
+    Entity root = scene.CreateEntity("Player");
+    root.AddComponent<Transform>().Position = {2.0f, 1.0f, 0.0f};
+    root.AddComponent<CircleCollider2D>().Radius = 0.4f;
+    auto& script = root.AddComponent<ScriptComponent>();
+    script.ScriptPath = "scripts/player.lua";
+    script.Started = true;
+    script.RuntimeRef = 7;
+
+    Entity child = scene.CreateEntity("Weapon");
+    child.AddComponent<Transform>();
+    child.AddComponent<BoxCollider2D>().Size = {0.2f, 0.8f};
+    Check(scene.SetParent(child, root), "duplicate source parent");
+
+    Entity copy = Prefab::Duplicate(scene, root);
+    Check(copy.IsValid(), "duplicate creates entity");
+    Check(copy.GetComponent<Tag>().Name == "Player", "duplicate keeps tag");
+    Check(copy.GetComponent<Transform>().Position.x == 2.25f,
+          "duplicate offsets root position");
+    Check(copy.HasComponent<CircleCollider2D>() &&
+              copy.GetComponent<CircleCollider2D>().Radius == 0.4f,
+          "duplicate copies circle collider");
+    Check(!copy.GetComponent<ScriptComponent>().Started &&
+              copy.GetComponent<ScriptComponent>().RuntimeRef == -1,
+          "duplicate resets script runtime state");
+    Check(copy.GetComponent<ID>().Value.GetValue() !=
+              root.GetComponent<ID>().Value.GetValue(),
+          "duplicate gets new UUID");
+    auto children = scene.GetChildren(copy);
+    Check(children.size() == 1 && children[0].GetComponent<Tag>().Name == "Weapon",
+          "duplicate copies subtree and parent relation");
+
+    std::string clipboard;
+    Check(Prefab::CopyToString(scene, root, clipboard) && !clipboard.empty(),
+          "copy entity to clipboard string");
+    Entity pasted = Prefab::PasteFromString(scene, clipboard, copy);
+    Check(pasted.IsValid(), "paste entity from clipboard");
+    Check(pasted.GetComponent<Tag>().Name == "Player", "paste keeps tag");
+    Check(scene.GetParent(pasted) == copy, "paste attaches to requested parent");
+    Check(scene.GetChildren(pasted).size() == 1, "paste restores subtree");
+    Check(!Prefab::PasteFromString(scene, "not json", {}).IsValid(),
+          "paste rejects invalid clipboard data");
+}
+
 } // namespace
 
 int main() {
     engine::Log::Init();
     TestPrefabSaveInstantiateAndReload();
+    TestDuplicateAndClipboard();
 
     if (g_Failures == 0) {
         std::printf("PrefabTests: all passed\n");

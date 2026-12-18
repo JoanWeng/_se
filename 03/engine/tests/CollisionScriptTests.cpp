@@ -11,6 +11,8 @@
 #include <cstdio>
 #include <filesystem>
 #include <string>
+#include <chrono>
+#include <thread>
 
 namespace {
 
@@ -307,6 +309,113 @@ void TestDemoScript() {
     PhysicsSystem::Shutdown();
 }
 
+const char* kPhysicsApiScriptPath = "physics-api-test.lua";
+const char* kPhysicsApiScript = R"(
+local Api = {}
+function Api.OnCreate(self)
+    Listen("Ping", function(value) Log("TEST_EVENT " .. tostring(value)) end)
+    Emit("Ping", "ok")
+    After(0.01, function() Log("TEST_TIMER") end)
+    local enemies = FindEntitiesByTag("Enemy")
+    Log("TEST_FIND_TAG " .. tostring(#enemies))
+end
+function Api.OnUpdate(self, dt)
+    if not physicsChecked then
+        physicsChecked = true
+        local vx, vy = GetVelocity(self)
+        Log("TEST_VELOCITY " .. tostring(type(vx)) .. " " .. tostring(type(vy)))
+        ApplyImpulse(self, 1.0, 0.0)
+        ApplyForce(self, 0.0, 1.0)
+        SetGravityScale(self, 0.5)
+        local hit = Raycast(-3.0, 0.0, 1.0, 0.0, 10.0)
+        Log("TEST_RAYCAST " .. tostring(hit ~= nil and hit.entity ~= nil))
+        local overlaps = OverlapCircle(0.0, 0.0, 5.0)
+        Log("TEST_OVERLAP " .. tostring(#overlaps >= 1))
+        Log("TEST_PHYSICS_API ok")
+    end
+    if not destroyQueued then
+        destroyQueued = true
+        Destroy(self)
+    end
+end
+function Api.OnDestroy(self)
+    Log("TEST_ONDESTROY")
+end
+return Api
+)";
+
+void TestPhysicsApiTimersEvents() {
+    using namespace engine;
+    Log::ClearHistory();
+    ResetPhysics();
+    Scene scene;
+
+    Entity target = scene.CreateEntity("PhysicsTarget");
+    target.AddComponent<Transform>();
+    target.AddComponent<Rigidbody2D>().Type = RigidbodyType::Static;
+    auto& targetCollider = target.AddComponent<BoxCollider2D>();
+    targetCollider.Size = {4.0f, 0.1f};
+
+    for (int i = 0; i < 2; ++i) {
+        Entity enemy = scene.CreateEntity("Enemy");
+        enemy.AddComponent<Transform>();
+    }
+
+    Entity actor = scene.CreateEntity("PhysicsActor");
+    actor.AddComponent<Transform>().Position = {0.0f, 2.0f, 0.0f};
+    actor.AddComponent<Rigidbody2D>().Type = RigidbodyType::Dynamic;
+    actor.AddComponent<BoxCollider2D>().Size = {0.5f, 0.5f};
+    actor.AddComponent<ScriptComponent>().ScriptPath = kPhysicsApiScriptPath;
+
+    Step(scene, 20);
+    Check(LogContains("TEST_EVENT ok"), "Listen/Emit dispatches event");
+    Check(LogContains("TEST_TIMER"), "After timer fires");
+    Check(LogContains("TEST_FIND_TAG 2"), "FindEntitiesByTag returns all matches");
+    Check(LogContains("TEST_VELOCITY number number"), "GetVelocity returns numbers");
+    Check(LogContains("TEST_RAYCAST true"), "Raycast hits physics target");
+    Check(LogContains("TEST_OVERLAP true"), "OverlapCircle finds entities");
+    Check(LogContains("TEST_PHYSICS_API ok"), "impulse/force/gravity APIs run");
+    Check(LogContains("TEST_ONDESTROY"), "OnDestroy runs when entity is destroyed");
+    Check(!actor.IsValid(), "script can destroy its own entity");
+    PhysicsSystem::Shutdown();
+}
+
+const char* kHotReloadScriptPath = "hot-reload-test.lua";
+const char* kHotReloadScriptV1 = R"(
+local Api = {}
+function Api.OnCreate(self) Log("TEST_HOT_V1") end
+function Api.OnDestroy(self) Log("TEST_HOT_DESTROY") end
+function Api.OnUpdate(self, dt) end
+return Api
+)";
+const char* kHotReloadScriptV2 = R"(
+local Api = {}
+function Api.OnCreate(self) Log("TEST_HOT_V2") end
+function Api.OnDestroy(self) Log("TEST_HOT_DESTROY") end
+function Api.OnUpdate(self, dt) end
+return Api
+)";
+
+void TestScriptHotReload() {
+    using namespace engine;
+    Log::ClearHistory();
+    Check(FileSystem::WriteTextFile(kHotReloadScriptPath, kHotReloadScriptV1),
+          "hot reload v1 script written");
+    Scene scene;
+    Entity entity = scene.CreateEntity("HotReload");
+    entity.AddComponent<Transform>();
+    entity.AddComponent<ScriptComponent>().ScriptPath = kHotReloadScriptPath;
+
+    ScriptSystem::Update(scene, 1.0f / 60.0f);
+    Check(LogContains("TEST_HOT_V1"), "initial script version runs");
+    std::this_thread::sleep_for(std::chrono::milliseconds(60));
+    Check(FileSystem::WriteTextFile(kHotReloadScriptPath, kHotReloadScriptV2),
+          "hot reload v2 script written");
+    ScriptSystem::Update(scene, 1.0f / 60.0f);
+    Check(LogContains("TEST_HOT_DESTROY"), "hot reload calls OnDestroy first");
+    Check(LogContains("TEST_HOT_V2"), "hot reload runs new OnCreate");
+}
+
 void TestTriggerSerialization() {
     using namespace engine;
 
@@ -346,12 +455,16 @@ int main() {
           "collision test script written");
     Check(FileSystem::WriteTextFile(kEntityApiScriptPath, kEntityApiScript),
           "entity API test script written");
+    Check(FileSystem::WriteTextFile(kPhysicsApiScriptPath, kPhysicsApiScript),
+          "physics API test script written");
 
     Check(ScriptSystem::Init(), "script system initializes");
     TestCollisionEnterStay();
     TestCollisionExit();
     TestTriggerCallbacks();
     TestEntityApi();
+    TestPhysicsApiTimersEvents();
+    TestScriptHotReload();
     TestDemoScript();
     TestTriggerSerialization();
     ScriptSystem::Shutdown();
@@ -359,6 +472,8 @@ int main() {
     std::error_code error;
     std::filesystem::remove(kCollisionScriptPath, error);
     std::filesystem::remove(kEntityApiScriptPath, error);
+    std::filesystem::remove(kPhysicsApiScriptPath, error);
+    std::filesystem::remove(kHotReloadScriptPath, error);
 
     if (g_Failures == 0) {
         std::printf("CollisionScriptTests: all passed\n");

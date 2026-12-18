@@ -24,10 +24,19 @@ struct CollisionEvent {
     bool Trigger = false;
 };
 
-// 物理除錯繪製用的世界座標多邊形(目前 Box2D 形狀皆為四邊形)。
+// 物理除錯繪製用的世界座標多邊形(圓形以 16 邊形近似)。
 struct PhysicsDebugShape {
     std::vector<glm::vec2> Vertices;
     bool Dynamic = false;
+};
+
+// 2D 射線查詢結果。
+struct RaycastHit {
+    entt::entity Entity = entt::null;
+    glm::vec2 Point{0.0f};
+    glm::vec2 Normal{0.0f, 1.0f};
+    float Distance = 0.0f;
+    bool Trigger = false;
 };
 
 // 建立 Box2D world,為有 Rigidbody2D + Transform 的 Entity 建立剛體,
@@ -48,6 +57,18 @@ public:
 
     // 取出並清空自上次呼叫以來累積的碰撞/觸發事件(由 ScriptSystem 消費)。
     static void ConsumeCollisionEvents(std::vector<CollisionEvent>& outEvents);
+
+    // 2D 射線查詢:回傳最近命中的非 trigger fixture;ignore 可忽略自身 Entity。
+    // direction 不需正規化;未命中回傳 false。
+    static bool Raycast(const glm::vec2& origin, const glm::vec2& direction,
+                        float maxDistance, RaycastHit& outHit,
+                        entt::entity ignoreEntity = entt::null,
+                        bool includeTriggers = false);
+
+    // 圓形重疊查詢:回傳與圓形範圍重疊的 Entity(不含重複)。
+    static std::vector<entt::entity> OverlapCircle(const glm::vec2& center,
+                                                   float radius,
+                                                   bool includeTriggers = false);
 };
 
 } // namespace engine

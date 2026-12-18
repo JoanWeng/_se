@@ -111,6 +111,32 @@ void GlfwWindow::SetVSync(bool enabled) {
     ENGINE_CORE_TRACE("VSync: {}", enabled);
 }
 
+void GlfwWindow::SetFullscreen(bool enabled) {
+    if (!m_Window || enabled == m_Fullscreen) {
+        return;
+    }
+
+    if (enabled) {
+        glfwGetWindowPos(m_Window, &m_WindowedX, &m_WindowedY);
+        glfwGetWindowSize(m_Window, &m_WindowedWidth, &m_WindowedHeight);
+
+        GLFWmonitor* monitor = glfwGetPrimaryMonitor();
+        const GLFWvidmode* mode = monitor ? glfwGetVideoMode(monitor) : nullptr;
+        if (monitor && mode) {
+            glfwSetWindowMonitor(m_Window, monitor, 0, 0, mode->width, mode->height,
+                                 mode->refreshRate);
+            m_Fullscreen = true;
+            ENGINE_CORE_INFO("Fullscreen enabled ({}x{})", mode->width, mode->height);
+        }
+    } else {
+        glfwSetWindowMonitor(m_Window, nullptr, m_WindowedX, m_WindowedY,
+                             m_WindowedWidth > 0 ? m_WindowedWidth : 1280,
+                             m_WindowedHeight > 0 ? m_WindowedHeight : 720, 0);
+        m_Fullscreen = false;
+        ENGINE_CORE_INFO("Fullscreen disabled");
+    }
+}
+
 void* GlfwWindow::NativeHandle() const {
 #ifdef _WIN32
     return glfwGetWin32Window(m_Window);

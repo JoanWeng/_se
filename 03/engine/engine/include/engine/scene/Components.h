@@ -9,6 +9,7 @@
 
 #include <glm/glm.hpp>
 
+#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -73,6 +74,21 @@ struct BoxCollider2D {
     float Restitution = 0.1f;
     // IsTrigger = true 時建立 Box2D sensor:不產生物理阻擋,只發送 OnTrigger* 回呼。
     bool IsTrigger = false;
+    // 碰撞圖層(1..8)與可碰撞圖層 bitmask(bit0 = layer 1)。
+    int Layer = 1;
+    u32 Mask = 0xFFu;
+};
+
+// 圓形碰撞器(半徑 + 位移),與 BoxCollider2D 共用碰撞圖層規則。
+struct CircleCollider2D {
+    float Radius = 0.5f;
+    glm::vec2 Offset{0.0f};
+    float Density = 1.0f;
+    float Friction = 0.3f;
+    float Restitution = 0.1f;
+    bool IsTrigger = false;
+    int Layer = 1;
+    u32 Mask = 0xFFu;
 };
 
 // Parent 建立 Entity 階層;Value 供序列化,Handle 供執行期快速查詢。
@@ -86,6 +102,9 @@ struct ScriptComponent {
     std::string ScriptPath;
     bool Started = false;
     int RuntimeRef = -1;
+    // 執行期熱重載用:上次載入時的檔案時間與大小(不序列化)。
+    double LastModifiedTime = 0.0;
+    std::size_t LastFileSize = 0;
 };
 
 // 標記此 Entity 是由 Prefab 實例化而來,記錄來源檔以便重新載入/覆寫。

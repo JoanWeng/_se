@@ -27,6 +27,9 @@ public:
     void SetVSync(bool enabled) override;
     bool IsVSync() const override { return m_Data.VSync; }
 
+    void SetFullscreen(bool enabled) override;
+    bool IsFullscreen() const override { return m_Fullscreen; }
+
     void* NativeHandle() const override;
     void* NativeContextHandle() const override { return m_Window; }
     void SetEventCallback(const EventCallback& callback) override { m_Data.CallbackFn = callback; }
@@ -53,6 +56,11 @@ private:
 
     GLFWwindow* m_Window = nullptr;
     WindowData m_Data;
+    bool m_Fullscreen = false;
+    int m_WindowedX = 0;
+    int m_WindowedY = 0;
+    int m_WindowedWidth = 0;
+    int m_WindowedHeight = 0;
 };
 
 } // namespace engine

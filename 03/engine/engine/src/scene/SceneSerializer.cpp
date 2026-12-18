@@ -121,13 +121,26 @@ bool SceneSerializer::SerializeToString(std::string& outText) const {
             json jsonAnimator;
             json clips = json::array();
             for (const AnimationClip& clip : animator.Clips) {
+                json events = json::array();
+                for (const AnimationEvent& event : clip.Events) {
+                    events.push_back(json{{"frame", event.Frame},
+                                          {"name", event.Name}});
+                }
                 clips.push_back(json{{"name", clip.Name},
                                      {"firstFrame", clip.FirstFrame},
                                      {"frameCount", clip.FrameCount},
                                      {"fps", clip.FramesPerSecond},
-                                     {"loop", clip.Loop}});
+                                     {"loop", clip.Loop},
+                                     {"events", std::move(events)}});
             }
             jsonAnimator["clips"] = std::move(clips);
+            json transitions = json::array();
+            for (const AnimationTransition& transition : animator.Transitions) {
+                transitions.push_back(json{{"from", transition.FromClip},
+                                           {"to", transition.ToClip},
+                                           {"trigger", transition.Trigger}});
+            }
+            jsonAnimator["transitions"] = std::move(transitions);
             jsonAnimator["currentClip"] = animator.CurrentClip;
             jsonAnimator["currentFrame"] = animator.CurrentFrame;
             jsonAnimator["time"] = animator.Time;
@@ -215,6 +228,39 @@ bool SceneSerializer::SerializeToString(std::string& outText) const {
 
         if (entity.HasComponent<PrefabInstance>()) {
             entry["prefab"] = entity.GetComponent<PrefabInstance>().PrefabPath;
+        }
+
+        if (entity.HasComponent<Canvas>()) {
+            const auto& canvas = entity.GetComponent<Canvas>();
+            entry["canvas"] = json{{"referenceWidth", canvas.ReferenceWidth},
+                                   {"referenceHeight", canvas.ReferenceHeight}};
+        }
+
+        if (entity.HasComponent<UIRect>()) {
+            const auto& rect = entity.GetComponent<UIRect>();
+            entry["uiRect"] = json{{"size", ToJson(rect.Size)},
+                                   {"color", ToJson(rect.Color)}};
+        }
+
+        if (entity.HasComponent<TextComponent>()) {
+            const auto& text = entity.GetComponent<TextComponent>();
+            entry["textComponent"] = json{{"text", text.Text},
+                                          {"font", text.FontPath},
+                                          {"fontSize", text.FontSize},
+                                          {"color", ToJson(text.Color)},
+                                          {"alignment", text.Alignment}};
+        }
+
+        if (entity.HasComponent<UIButton>()) {
+            const auto& button = entity.GetComponent<UIButton>();
+            entry["uiButton"] = json{{"label", button.Label},
+                                     {"size", ToJson(button.Size)},
+                                     {"fontSize", button.FontSize},
+                                     {"normalColor", ToJson(button.NormalColor)},
+                                     {"hoverColor", ToJson(button.HoverColor)},
+                                     {"pressedColor", ToJson(button.PressedColor)},
+                                     {"textColor", ToJson(button.TextColor)},
+                                     {"interactable", button.Interactable}};
         }
 
         if (entity.HasComponent<AudioSource>()) {
@@ -336,16 +382,36 @@ bool SceneSerializer::DeserializeFromString(const std::string& text) {
                         clip.FrameCount = std::max(1, clipJson.value("frameCount", clip.FrameCount));
                         clip.FramesPerSecond = clipJson.value("fps", clip.FramesPerSecond);
                         clip.Loop = clipJson.value("loop", clip.Loop);
+                        if (clipJson.contains("events") && clipJson["events"].is_array()) {
+                            for (const json& eventJson : clipJson["events"]) {
+                                AnimationEvent event;
+                                event.Frame = eventJson.value("frame", event.Frame);
+                                event.Name = eventJson.value("name", event.Name);
+                                clip.Events.push_back(std::move(event));
+                            }
+                        }
                         animator.Clips.push_back(std::move(clip));
                     }
                 }
                 if (animator.Clips.empty()) {
                     animator.Clips.push_back(AnimationClip{});
                 }
+                animator.Transitions.clear();
+                if (jsonAnimator.contains("transitions") &&
+                    jsonAnimator["transitions"].is_array()) {
+                    for (const json& transitionJson : jsonAnimator["transitions"]) {
+                        AnimationTransition transition;
+                        transition.FromClip = transitionJson.value("from", std::string("*"));
+                        transition.ToClip = transitionJson.value("to", std::string{});
+                        transition.Trigger = transitionJson.value("trigger", std::string{});
+                        animator.Transitions.push_back(std::move(transition));
+                    }
+                }
                 animator.CurrentClip = jsonAnimator.value("currentClip", animator.CurrentClip);
                 animator.CurrentFrame = jsonAnimator.value("currentFrame", animator.CurrentFrame);
                 animator.Time = jsonAnimator.value("time", animator.Time);
                 animator.Playing = jsonAnimator.value("playing", animator.Playing);
+                animator.QueuedTriggers.clear();
             }
 
             if (entry.contains("tilemap")) {
@@ -461,6 +527,65 @@ bool SceneSerializer::DeserializeFromString(const std::string& text) {
             if (entry.contains("prefab") && entry["prefab"].is_string()) {
                 entity.AddComponent<PrefabInstance>().PrefabPath =
                     entry["prefab"].get<std::string>();
+            }
+
+            if (entry.contains("canvas")) {
+                const json& jsonCanvas = entry["canvas"];
+                auto& canvas = entity.AddComponent<Canvas>();
+                canvas.ReferenceWidth =
+                    std::max(1.0f, jsonCanvas.value("referenceWidth", canvas.ReferenceWidth));
+                canvas.ReferenceHeight =
+                    std::max(1.0f, jsonCanvas.value("referenceHeight", canvas.ReferenceHeight));
+            }
+
+            if (entry.contains("uiRect")) {
+                const json& jsonRect = entry["uiRect"];
+                auto& rect = entity.AddComponent<UIRect>();
+                if (jsonRect.contains("size")) {
+                    rect.Size = Vec2FromJson(jsonRect["size"], rect.Size);
+                }
+                if (jsonRect.contains("color")) {
+                    rect.Color = Vec4FromJson(jsonRect["color"], rect.Color);
+                }
+            }
+
+            if (entry.contains("textComponent")) {
+                const json& jsonText = entry["textComponent"];
+                auto& text = entity.AddComponent<TextComponent>();
+                text.Text = jsonText.value("text", text.Text);
+                text.FontPath = jsonText.value("font", text.FontPath);
+                text.FontSize = jsonText.value("fontSize", text.FontSize);
+                if (jsonText.contains("color")) {
+                    text.Color = Vec4FromJson(jsonText["color"], text.Color);
+                }
+                text.Alignment = std::clamp(jsonText.value("alignment", text.Alignment), 0, 2);
+            }
+
+            if (entry.contains("uiButton")) {
+                const json& jsonButton = entry["uiButton"];
+                auto& button = entity.AddComponent<UIButton>();
+                button.Label = jsonButton.value("label", button.Label);
+                if (jsonButton.contains("size")) {
+                    button.Size = Vec2FromJson(jsonButton["size"], button.Size);
+                }
+                button.FontSize = jsonButton.value("fontSize", button.FontSize);
+                if (jsonButton.contains("normalColor")) {
+                    button.NormalColor = Vec4FromJson(jsonButton["normalColor"], button.NormalColor);
+                }
+                if (jsonButton.contains("hoverColor")) {
+                    button.HoverColor = Vec4FromJson(jsonButton["hoverColor"], button.HoverColor);
+                }
+                if (jsonButton.contains("pressedColor")) {
+                    button.PressedColor = Vec4FromJson(jsonButton["pressedColor"], button.PressedColor);
+                }
+                if (jsonButton.contains("textColor")) {
+                    button.TextColor = Vec4FromJson(jsonButton["textColor"], button.TextColor);
+                }
+                button.Interactable = jsonButton.value("interactable", button.Interactable);
+                button.Hovered = false;
+                button.Pressed = false;
+                button.Clicked = false;
+                button.ClickCount = 0;
             }
 
             if (entry.contains("audioSource")) {

@@ -143,6 +143,7 @@ set(ENGINE_SOURCES
     src/core/UUID.cpp
     src/editor/AnimationPanel.cpp
     src/editor/AssetBrowserPanel.cpp
+    src/editor/AssetPathField.cpp
     src/editor/ConsolePanel.cpp
     src/editor/EditorHistory.cpp
     src/editor/Prefab.cpp
@@ -177,7 +178,8 @@ set(ENGINE_SOURCES
     src/scene/systems/PhysicsSystem.cpp
     src/scene/systems/ScriptSystem.cpp
     src/scene/systems/SpriteRenderSystem.cpp
-    src/scene/systems/TransformSystem.cpp)
+    src/scene/systems/TransformSystem.cpp
+    src/scene/systems/UISystem.cpp)
 
 # stb_image 為第三方單檔實作,關閉警告避免被 -Werror 擋下。
 set_source_files_properties(src/renderer/stb_image_impl.cpp src/renderer/stb_truetype_impl.cpp src/audio/miniaudio_impl.cpp PROPERTIES

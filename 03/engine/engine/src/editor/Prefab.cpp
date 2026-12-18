@@ -79,7 +79,9 @@ void CopyComponents(const Entity& source, Entity& target, bool includeID) {
     }
     if (source.HasComponent<Animator>()) {
         target.AddComponent<Animator>() = source.GetComponent<Animator>();
-        target.GetComponent<Animator>().Time = 0.0f;
+        auto& animator = target.GetComponent<Animator>();
+        animator.Time = 0.0f;
+        animator.QueuedTriggers.clear();
     }
     if (source.HasComponent<Tilemap>()) {
         auto& tilemap = target.AddComponent<Tilemap>();
@@ -94,6 +96,27 @@ void CopyComponents(const Entity& source, Entity& target, bool includeID) {
         tilemap.Color = sourceTilemap.Color;
         tilemap.Tiles = sourceTilemap.Tiles;
         tilemap.RuntimeBody = nullptr;
+    }
+    if (source.HasComponent<Canvas>()) {
+        target.AddComponent<Canvas>() = source.GetComponent<Canvas>();
+    }
+    if (source.HasComponent<UIRect>()) {
+        target.AddComponent<UIRect>() = source.GetComponent<UIRect>();
+    }
+    if (source.HasComponent<TextComponent>()) {
+        target.AddComponent<TextComponent>() = source.GetComponent<TextComponent>();
+    }
+    if (source.HasComponent<UIButton>()) {
+        auto& button = target.AddComponent<UIButton>();
+        const auto& sourceButton = source.GetComponent<UIButton>();
+        button.Label = sourceButton.Label;
+        button.Size = sourceButton.Size;
+        button.FontSize = sourceButton.FontSize;
+        button.NormalColor = sourceButton.NormalColor;
+        button.HoverColor = sourceButton.HoverColor;
+        button.PressedColor = sourceButton.PressedColor;
+        button.TextColor = sourceButton.TextColor;
+        button.Interactable = sourceButton.Interactable;
     }
     if (source.HasComponent<AudioSource>()) {
         auto& audio = target.AddComponent<AudioSource>();

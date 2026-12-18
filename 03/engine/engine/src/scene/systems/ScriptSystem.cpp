@@ -7,6 +7,7 @@
 #include <engine/scene/Components.h>
 #include <engine/scene/Scene.h>
 #include <engine/scene/systems/AnimationSystem.h>
+#include <engine/scene/systems/AudioSystem.h>
 #include <engine/scene/systems/PhysicsSystem.h>
 
 extern "C" {
@@ -213,10 +214,151 @@ int LuaPlaySound(lua_State* L) {
     const char* path = luaL_checkstring(L, 1);
     const float volume = static_cast<float>(luaL_optnumber(L, 2, 1.0));
     const bool loop = lua_toboolean(L, 3) != 0;
+    SoundHandle handle;
     if (AudioEngine::IsInitialized()) {
-        AudioEngine::PlaySound(path, volume, loop);
+        handle = AudioEngine::PlaySound(path, volume, loop);
+    }
+    lua_pushinteger(L, static_cast<lua_Integer>(handle.ID));
+    return 1;
+}
+
+int LuaStopSound(lua_State* L) {
+    const u32 id = static_cast<u32>(luaL_optinteger(L, 1, 0));
+    AudioEngine::StopSound(SoundHandle{id});
+    return 0;
+}
+
+int LuaPauseSound(lua_State* L) {
+    const u32 id = static_cast<u32>(luaL_optinteger(L, 1, 0));
+    lua_pushboolean(L, AudioEngine::PauseSound(SoundHandle{id}) ? 1 : 0);
+    return 1;
+}
+
+int LuaResumeSound(lua_State* L) {
+    const u32 id = static_cast<u32>(luaL_optinteger(L, 1, 0));
+    lua_pushboolean(L, AudioEngine::ResumeSound(SoundHandle{id}) ? 1 : 0);
+    return 1;
+}
+
+int LuaSetSoundVolume(lua_State* L) {
+    const u32 id = static_cast<u32>(luaL_optinteger(L, 1, 0));
+    const float volume = static_cast<float>(luaL_optnumber(L, 2, 1.0));
+    lua_pushboolean(L, AudioEngine::SetSoundVolume(SoundHandle{id}, volume) ? 1 : 0);
+    return 1;
+}
+
+int LuaIsSoundPlaying(lua_State* L) {
+    const u32 id = static_cast<u32>(luaL_optinteger(L, 1, 0));
+    lua_pushboolean(L, AudioEngine::IsSoundPlaying(SoundHandle{id}) ? 1 : 0);
+    return 1;
+}
+
+int LuaPlayAudio(lua_State* L) {
+    const entt::entity handle = ToEntity(L, 1);
+    if (!s_Scene || !IsValidEntity(handle)) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    const bool played = AudioSystem::PlaySource(*s_Scene, Entity{handle, s_Scene});
+    lua_pushboolean(L, played ? 1 : 0);
+    return 1;
+}
+
+int LuaStopAudio(lua_State* L) {
+    const entt::entity handle = ToEntity(L, 1);
+    if (s_Scene && IsValidEntity(handle)) {
+        AudioSystem::StopSource(*s_Scene, Entity{handle, s_Scene});
     }
     return 0;
+}
+
+int LuaSetAudioVolume(lua_State* L) {
+    const entt::entity handle = ToEntity(L, 1);
+    const float volume = static_cast<float>(luaL_optnumber(L, 2, 1.0));
+    bool result = false;
+    if (s_Scene && IsValidEntity(handle)) {
+        result = AudioSystem::SetSourceVolume(*s_Scene, Entity{handle, s_Scene}, volume);
+    }
+    lua_pushboolean(L, result ? 1 : 0);
+    return 1;
+}
+
+int LuaIsAudioPlaying(lua_State* L) {
+    const entt::entity handle = ToEntity(L, 1);
+    bool playing = false;
+    if (s_Scene && IsValidEntity(handle)) {
+        playing = AudioSystem::IsSourcePlaying(*s_Scene, Entity{handle, s_Scene});
+    }
+    lua_pushboolean(L, playing ? 1 : 0);
+    return 1;
+}
+
+int LuaSetText(lua_State* L) {
+    const entt::entity handle = ToEntity(L, 1);
+    const char* text = luaL_checkstring(L, 2);
+    if (IsValidEntity(handle)) {
+        auto& registry = s_Scene->GetRegistry();
+        if (auto* component = registry.try_get<TextComponent>(handle)) {
+            component->Text = text;
+        } else if (auto* button = registry.try_get<UIButton>(handle)) {
+            button->Label = text;
+        }
+    }
+    return 0;
+}
+
+int LuaGetText(lua_State* L) {
+    const entt::entity handle = ToEntity(L, 1);
+    std::string text;
+    if (IsValidEntity(handle)) {
+        auto& registry = s_Scene->GetRegistry();
+        if (const auto* component = registry.try_get<TextComponent>(handle)) {
+            text = component->Text;
+        } else if (const auto* button = registry.try_get<UIButton>(handle)) {
+            text = button->Label;
+        }
+    }
+    lua_pushstring(L, text.c_str());
+    return 1;
+}
+
+int LuaButtonClicked(lua_State* L) {
+    const char* label = luaL_checkstring(L, 1);
+    bool clicked = false;
+    if (s_Scene) {
+        for (auto [handle, button] : s_Scene->GetRegistry().view<UIButton>().each()) {
+            (void)handle;
+            if (button.Clicked && button.Label == label) {
+                clicked = true;
+                break;
+            }
+        }
+    }
+    lua_pushboolean(L, clicked ? 1 : 0);
+    return 1;
+}
+
+int LuaSetAnimationTrigger(lua_State* L) {
+    const entt::entity handle = ToEntity(L, 1);
+    const char* trigger = luaL_checkstring(L, 2);
+    bool result = false;
+    if (s_Scene && IsValidEntity(handle)) {
+        result = AnimationSystem::Trigger(*s_Scene, Entity{handle, s_Scene}, trigger);
+    }
+    lua_pushboolean(L, result ? 1 : 0);
+    return 1;
+}
+
+int LuaGetAnimationClip(lua_State* L) {
+    const entt::entity handle = ToEntity(L, 1);
+    std::string name;
+    if (s_Scene && IsValidEntity(handle)) {
+        if (const auto* animator = s_Scene->GetRegistry().try_get<Animator>(handle)) {
+            name = AnimationSystem::GetCurrentClipName(*animator);
+        }
+    }
+    lua_pushstring(L, name.c_str());
+    return 1;
 }
 
 int PushEntityOrNil(lua_State* L, entt::entity handle) {
@@ -319,6 +461,14 @@ int LuaHasComponent(lua_State* L) {
             has = registry.all_of<ScriptComponent>(handle);
         } else if (name == "cameracomponent") {
             has = registry.all_of<CameraComponent>(handle);
+        } else if (name == "canvas") {
+            has = registry.all_of<Canvas>(handle);
+        } else if (name == "uirecite" || name == "uirect") {
+            has = registry.all_of<UIRect>(handle);
+        } else if (name == "textcomponent" || name == "uitext") {
+            has = registry.all_of<TextComponent>(handle);
+        } else if (name == "uibutton") {
+            has = registry.all_of<UIButton>(handle);
         }
     }
     lua_pushboolean(L, has ? 1 : 0);
@@ -513,24 +663,9 @@ int LuaPlayAnimation(lua_State* L) {
     if (!s_Scene || !s_Scene->GetRegistry().valid(handle)) {
         return 0;
     }
-    auto& registry = s_Scene->GetRegistry();
-    auto* animator = registry.try_get<Animator>(handle);
-    if (!animator) {
-        return 0;
+    if (!AnimationSystem::PlayClip(*s_Scene, Entity{handle, s_Scene}, name)) {
+        ENGINE_CORE_WARN("[Lua] Animation clip '{}' not found", name);
     }
-    for (std::size_t i = 0; i < animator->Clips.size(); ++i) {
-        if (animator->Clips[i].Name == name) {
-            animator->CurrentClip = static_cast<int>(i);
-            animator->CurrentFrame = animator->Clips[i].FirstFrame;
-            animator->Time = 0.0f;
-            animator->Playing = true;
-            if (const auto* sprite = registry.try_get<SpriteRenderer>(handle)) {
-                AnimationSystem::ApplyFrame(*sprite, *animator);
-            }
-            return 0;
-        }
-    }
-    ENGINE_CORE_WARN("[Lua] Animation clip '{}' not found", name);
     return 0;
 }
 
@@ -542,7 +677,21 @@ void RegisterApi(lua_State* L) {
     lua_register(L, "SetRotation", LuaSetRotation);
     lua_register(L, "SetScale", LuaSetScale);
     lua_register(L, "PlaySound", LuaPlaySound);
+    lua_register(L, "StopSound", LuaStopSound);
+    lua_register(L, "PauseSound", LuaPauseSound);
+    lua_register(L, "ResumeSound", LuaResumeSound);
+    lua_register(L, "SetSoundVolume", LuaSetSoundVolume);
+    lua_register(L, "IsSoundPlaying", LuaIsSoundPlaying);
+    lua_register(L, "PlayAudio", LuaPlayAudio);
+    lua_register(L, "StopAudio", LuaStopAudio);
+    lua_register(L, "SetAudioVolume", LuaSetAudioVolume);
+    lua_register(L, "IsAudioPlaying", LuaIsAudioPlaying);
+    lua_register(L, "SetText", LuaSetText);
+    lua_register(L, "GetText", LuaGetText);
+    lua_register(L, "WasButtonClicked", LuaButtonClicked);
     lua_register(L, "PlayAnimation", LuaPlayAnimation);
+    lua_register(L, "SetAnimationTrigger", LuaSetAnimationTrigger);
+    lua_register(L, "GetAnimationClip", LuaGetAnimationClip);
     lua_register(L, "FindEntity", LuaFindEntity);
     lua_register(L, "Spawn", LuaSpawn);
     lua_register(L, "Destroy", LuaDestroy);
@@ -756,6 +905,35 @@ void DispatchCollision(entt::entity self, entt::entity other, CollisionPhase pha
     lua_pop(s_Lua, 1);
 }
 
+void DispatchAnimationEventImpl(Scene& scene, entt::entity handle,
+                                const std::string& clipName,
+                                const std::string& eventName) {
+    if (!s_Lua || !scene.GetRegistry().valid(handle)) {
+        return;
+    }
+    auto* script = scene.GetRegistry().try_get<ScriptComponent>(handle);
+    if (script == nullptr || !script->Started || script->RuntimeRef < 0) {
+        return;
+    }
+    Scene* previousScene = s_Scene;
+    s_Scene = &scene;
+    lua_rawgeti(s_Lua, LUA_REGISTRYINDEX, script->RuntimeRef);
+    lua_getfield(s_Lua, -1, "OnAnimationEvent");
+    if (lua_isfunction(s_Lua, -1)) {
+        lua_pushinteger(s_Lua, static_cast<lua_Integer>(entt::to_integral(handle)));
+        lua_pushstring(s_Lua, clipName.c_str());
+        lua_pushstring(s_Lua, eventName.c_str());
+        const OwnerScope scope(handle);
+        if (lua_pcall(s_Lua, 3, 0, 0) != LUA_OK) {
+            ReportError(script->ScriptPath + " OnAnimationEvent");
+        }
+    } else {
+        lua_pop(s_Lua, 1);
+    }
+    lua_pop(s_Lua, 1);
+    s_Scene = previousScene;
+}
+
 void ProcessPendingDestroy(Scene& scene) {
     auto& registry = scene.GetRegistry();
     for (const entt::entity handle : s_PendingDestroy) {
@@ -942,6 +1120,12 @@ void ScriptSystem::Update(Scene& scene, float dt) {
     }
 
     s_Scene = nullptr;
+}
+
+void ScriptSystem::DispatchAnimationEvent(Scene& scene, entt::entity handle,
+                                           const std::string& clipName,
+                                           const std::string& eventName) {
+    DispatchAnimationEventImpl(scene, handle, clipName, eventName);
 }
 
 u32 ScriptSystem::GetActiveScriptCount() {

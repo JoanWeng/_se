@@ -1,6 +1,7 @@
 #include <engine/editor/TilemapPanel.h>
 
 #include <engine/Log.h>
+#include <engine/editor/AssetPathField.h>
 #include <engine/editor/EditorHistory.h>
 #include <engine/resource/ResourceManager.h>
 #include <engine/renderer/Texture2D.h>
@@ -19,10 +20,6 @@
 namespace engine {
 
 namespace {
-
-void CopyToBuffer(char* buffer, std::size_t size, const std::string& value) {
-    std::snprintf(buffer, size, "%s", value.c_str());
-}
 
 ImVec2 PaletteUV(const glm::vec4& uv) {
     // ImGui 圖片原點在左上,引擎 atlas UV 在左下,因此交換 v。
@@ -258,18 +255,17 @@ void TilemapPanel::DrawContents() {
     tilemap.Columns = std::max(1, tilemap.Columns);
     tilemap.Rows = std::max(1, tilemap.Rows);
 
-    char texturePath[256];
-    CopyToBuffer(texturePath, sizeof(texturePath), tilemap.TexturePath);
-    ImGui::SetNextItemWidth(220.0f);
-    if (ImGui::InputText("Tilemap texture", texturePath, sizeof(texturePath))) {
+    std::string texturePath = tilemap.TexturePath;
+    const std::string textureBefore = CaptureScene();
+    if (AssetPathField::Draw("Tilemap texture", texturePath, AssetPathKind::Texture)) {
         tilemap.TexturePath = texturePath;
         if (ResourceManager::IsInitialized()) {
             tilemap.Texture = tilemap.TexturePath.empty()
                                   ? Handle<Texture2D>{}
                                   : ResourceManager::LoadTexture(tilemap.TexturePath);
         }
+        CommitEdit("Edit Tilemap Texture", textureBefore);
     }
-    TrackItem("Edit Tilemap Texture", clickBefore);
 
     ImGui::DragInt("Columns", &tilemap.Columns, 0.1f, 1, 32);
     TrackItem("Edit Tilemap Columns", clickBefore);

@@ -2,6 +2,7 @@
 
 #include <engine/Types.h>
 #include <engine/resource/ResourceCache.h>
+#include <engine/renderer/Font.h>
 #include <engine/renderer/Shader.h>
 #include <engine/renderer/Texture2D.h>
 
@@ -18,6 +19,7 @@ public:
 
     static Handle<Texture2D> LoadTexture(const std::string& path);
     static Handle<Shader> LoadShader(const std::string& name);
+    static Handle<Font> LoadFont(const std::string& path, float pixelHeight = 48.0f);
 
     static bool ReleaseTexture(Handle<Texture2D> texture);
     static bool ReleaseShader(Handle<Shader> shader);
@@ -31,6 +33,7 @@ public:
 private:
     static Scope<ResourceCache<Texture2D>> s_Textures;
     static Scope<ResourceCache<Shader>> s_Shaders;
+    static Scope<ResourceCache<Font>> s_Fonts;
 };
 
 } // namespace engine

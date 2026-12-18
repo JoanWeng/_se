@@ -2,6 +2,7 @@
 #include <engine/Application.h>
 #include <engine/CommandLine.h>
 #include <engine/FileSystem.h>
+#include <engine/Input.h>
 #include <engine/Log.h>
 #include <engine/Window.h>
 #include <engine/audio/AudioEngine.h>
@@ -21,6 +22,7 @@
 #include <engine/scene/systems/ScriptSystem.h>
 #include <engine/scene/systems/SpriteRenderSystem.h>
 #include <engine/scene/systems/TransformSystem.h>
+#include <engine/scene/systems/UISystem.h>
 
 #include <algorithm>
 #include <cstdlib>
@@ -124,6 +126,20 @@ public:
             engine::ScriptSystem::Update(*m_Scene, dt);
             engine::AnimationSystem::Update(*m_Scene, dt);
         }
+
+        const engine::Window& window = engine::Application::Get().GetWindow();
+        const float width = static_cast<float>(std::max<engine::u32>(1, window.Width()));
+        const float height = static_cast<float>(std::max<engine::u32>(1, window.Height()));
+        const glm::vec2 mouse = engine::Input::MousePosition();
+        const bool down = engine::Input::IsMouseButtonDown(engine::MouseButton::Left);
+        engine::UIInputState input;
+        input.Pointer = {mouse.x / width, mouse.y / height};
+        input.PointerDown = down;
+        input.PointerPressed = down && !m_PreviousMouseDown;
+        input.PointerReleased = !down && m_PreviousMouseDown;
+        m_PreviousMouseDown = down;
+        engine::UISystem::Update(*m_Scene, input);
+
         engine::TransformSystem::Update(*m_Scene);
 
         if (m_MaxFrames > 0 && ++m_Frames >= m_MaxFrames) {
@@ -143,7 +159,9 @@ public:
             engine::CameraSystem::GetPrimaryCamera(*m_Scene);
         if (camera) {
             engine::SpriteRenderSystem::Render(*m_Scene, *camera);
+            engine::UISystem::RenderWorldText(*m_Scene, *camera);
         }
+        engine::UISystem::RenderCanvases(*m_Scene);
     }
 
     void OnEvent(engine::Event& event) override {
@@ -194,6 +212,7 @@ private:
     engine::u32 m_Frames = 0;
     engine::u32 m_MaxFrames = 0;
     bool m_Paused = false;
+    bool m_PreviousMouseDown = false;
 };
 
 } // namespace

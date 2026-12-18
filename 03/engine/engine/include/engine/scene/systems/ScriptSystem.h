@@ -17,6 +17,11 @@ public:
 
     static void Update(Scene& scene, float dt);
 
+    // 由 AnimationSystem 在動畫事件影格呼叫 Lua OnAnimationEvent(self, clip, event)。
+    static void DispatchAnimationEvent(Scene& scene, entt::entity handle,
+                                       const std::string& clipName,
+                                       const std::string& eventName);
+
     static u32 GetActiveScriptCount();
 };
 

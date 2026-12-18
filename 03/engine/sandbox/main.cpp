@@ -5,6 +5,7 @@
 #include <engine/audio/AudioEngine.h>
 #include <engine/editor/AnimationPanel.h>
 #include <engine/editor/AssetBrowserPanel.h>
+#include <engine/editor/AssetPathField.h>
 #include <engine/editor/ConsolePanel.h>
 #include <engine/editor/EditorHistory.h>
 #include <engine/editor/GameExporter.h>
@@ -36,6 +37,7 @@
 #include <engine/scene/systems/ScriptSystem.h>
 #include <engine/scene/systems/SpriteRenderSystem.h>
 #include <engine/scene/systems/TransformSystem.h>
+#include <engine/scene/systems/UISystem.h>
 
 #include <imgui.h>
 
@@ -205,6 +207,23 @@ public:
 
             engine::ScriptSystem::Update(*m_Scene, dt);
             engine::AnimationSystem::Update(*m_Scene, dt);
+
+            if (m_ViewportValid && m_Framebuffer) {
+                const ImGuiIO& io = ImGui::GetIO();
+                const float viewportWidth = std::max(m_ViewportMax.x - m_ViewportMin.x, 1.0f);
+                const float viewportHeight = std::max(m_ViewportMax.y - m_ViewportMin.y, 1.0f);
+                const glm::vec2 pointer{
+                    (io.MousePos.x - m_ViewportMin.x) / viewportWidth,
+                    (io.MousePos.y - m_ViewportMin.y) / viewportHeight};
+                const bool inside = pointer.x >= 0.0f && pointer.x <= 1.0f &&
+                                    pointer.y >= 0.0f && pointer.y <= 1.0f;
+                engine::UIInputState input;
+                input.Pointer = pointer;
+                input.PointerDown = inside && ImGui::IsMouseDown(ImGuiMouseButton_Left);
+                input.PointerPressed = inside && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+                input.PointerReleased = inside && ImGui::IsMouseReleased(ImGuiMouseButton_Left);
+                engine::UISystem::Update(*m_Scene, input);
+            }
         }
 
         engine::TransformSystem::Update(*m_Scene);
@@ -235,6 +254,8 @@ public:
         engine::OrthographicCamera* camera = engine::CameraSystem::GetPrimaryCamera(*m_Scene);
         if (camera) {
             engine::SpriteRenderSystem::Render(*m_Scene, *camera);
+            engine::UISystem::RenderWorldText(*m_Scene, *camera);
+            engine::UISystem::RenderCanvases(*m_Scene);
             m_SceneStats = engine::Renderer2D::GetStats();
 
             engine::Renderer2D::BeginScene(*camera);
@@ -278,7 +299,7 @@ public:
         if (m_ShowAbout) {
             ImGui::SetNextWindowSize(ImVec2(360.0f, 150.0f), ImGuiCond_FirstUseEver);
             ImGui::Begin("About Sandbox", &m_ShowAbout);
-            ImGui::Text("Engine Sandbox M28 - 2D editor");
+            ImGui::Text("Engine Sandbox M31 - 2D editor");
             ImGui::Text("OpenGL 4.5 | EnTT | Box2D | Lua | ImGui");
             ImGui::Text("Play mode runs physics, scripts and movers.");
             ImGui::End();
@@ -828,11 +849,12 @@ private:
         }
         if (ImGui::BeginPopupModal("Save Scene As", nullptr,
                                    ImGuiWindowFlags_AlwaysAutoResize)) {
-            ImGui::Text("Scene file path (relative to engine/)");
-            ImGui::SetNextItemWidth(360.0f);
-            ImGui::InputText("##SaveAsPath", m_SaveAsBuffer, sizeof(m_SaveAsBuffer));
+            ImGui::Text("Scene file path (relative to engine/): type, drop or Browse...");
+            engine::AssetPathField::Draw("Scene file", m_SaveAsPath,
+                                         engine::AssetPathKind::Scene,
+                                         "scenes/MyScene.json");
             if (ImGui::Button("Save")) {
-                const std::string path = m_SaveAsBuffer;
+                const std::string path = m_SaveAsPath;
                 ImGui::CloseCurrentPopup();
                 ImGui::EndPopup();
                 if (SaveSceneAs(path)) {
@@ -849,17 +871,17 @@ private:
 
         if (m_OpenOpenPopup) {
             m_OpenOpenPopup = false;
-            if (m_OpenPathBuffer[0] == '\0') {
-                std::snprintf(m_OpenPathBuffer, sizeof(m_OpenPathBuffer), "%s",
-                              kScenePath);
+            if (m_OpenScenePath.empty()) {
+                m_OpenScenePath = kScenePath;
             }
             ImGui::OpenPopup("Open Scene");
         }
         if (ImGui::BeginPopupModal("Open Scene", nullptr,
                                    ImGuiWindowFlags_AlwaysAutoResize)) {
-            ImGui::Text("Scene file path (relative to engine/)");
-            ImGui::SetNextItemWidth(360.0f);
-            ImGui::InputText("##OpenPath", m_OpenPathBuffer, sizeof(m_OpenPathBuffer));
+            ImGui::Text("Scene file path (relative to engine/): type, drop or Browse...");
+            engine::AssetPathField::Draw("Scene file", m_OpenScenePath,
+                                         engine::AssetPathKind::Scene,
+                                         "scenes/MyScene.json");
             std::vector<std::string> sceneFiles;
             for (const char* dir : {".", kSceneDir}) {
                 std::error_code error;
@@ -881,9 +903,8 @@ private:
             ImGui::TextDisabled("Available scenes");
             ImGui::BeginChild("##SceneList", ImVec2(360.0f, 140.0f), true);
             for (const std::string& path : sceneFiles) {
-                if (ImGui::Selectable(path.c_str(), path == m_OpenPathBuffer)) {
-                    std::snprintf(m_OpenPathBuffer, sizeof(m_OpenPathBuffer), "%s",
-                                  path.c_str());
+                if (ImGui::Selectable(path.c_str(), path == m_OpenScenePath)) {
+                    m_OpenScenePath = path;
                 }
                 if (ImGui::IsItemHovered() &&
                     ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
@@ -897,7 +918,7 @@ private:
             }
             ImGui::EndChild();
             if (ImGui::Button("Load")) {
-                const std::string loadPath = m_OpenPathBuffer;
+                const std::string loadPath = m_OpenScenePath;
                 ImGui::CloseCurrentPopup();
                 ImGui::EndPopup();
                 RequestLoadSceneFrom(loadPath);
@@ -918,9 +939,9 @@ private:
                                    ImGuiWindowFlags_AlwaysAutoResize)) {
             ImGui::Text("Export current scene as a standalone game folder.");
             ImGui::TextDisabled("The folder will contain Runtime, scene.json and assets/.");
-            ImGui::SetNextItemWidth(360.0f);
-            ImGui::InputText("Output folder", m_ExportDirBuffer,
-                             sizeof(m_ExportDirBuffer));
+            engine::AssetPathField::Draw("Output folder", m_ExportDir,
+                                         engine::AssetPathKind::Folder,
+                                         "export/MyGame");
             ImGui::SetNextItemWidth(360.0f);
             ImGui::InputText("Game title", m_ExportTitleBuffer,
                              sizeof(m_ExportTitleBuffer));
@@ -930,7 +951,7 @@ private:
                 ImGui::TextWrapped("%s", m_ExportStatus.c_str());
             }
             if (ImGui::Button("Export")) {
-                const std::string outputDir = m_ExportDirBuffer;
+                const std::string outputDir = m_ExportDir;
                 const std::string title = m_ExportTitleBuffer;
                 ExportGame(outputDir, title);
             }
@@ -1163,6 +1184,18 @@ private:
                                 m_PlayState == PlayState::Edit)) {
                 CreatePhysicsApiDemo();
             }
+            if (ImGui::MenuItem("HUD / Canvas Demo (M29)", nullptr, false,
+                                m_PlayState == PlayState::Edit)) {
+                CreateHudDemo();
+            }
+            if (ImGui::MenuItem("Animation, State Machine & Audio Demo (M30)", nullptr, false,
+                                m_PlayState == PlayState::Edit)) {
+                CreateAnimationAudioDemo();
+            }
+            if (ImGui::MenuItem("Dino Runner Demo (M31)", nullptr, false,
+                                m_PlayState == PlayState::Edit)) {
+                CreateDinoDemo();
+            }
             ImGui::EndMenu();
         }
 
@@ -1318,6 +1351,7 @@ private:
         m_DirtyBeforePlay = m_Dirty;
         m_HasSnapshot = true;
         m_PlayState = PlayState::Playing;
+        engine::UISystem::ResetRuntimeState(*m_Scene);
         engine::AudioSystem::PlayScene(*m_Scene);
         ENGINE_APP_INFO("Play started (snapshot saved, {} movers, {} audio sources)",
                         m_Movers.size(), engine::AudioSystem::GetActiveSourceCount(*m_Scene));
@@ -1440,11 +1474,9 @@ private:
 
     void OpenSaveAsPopup() {
         if (m_CurrentScenePath.empty()) {
-            std::snprintf(m_SaveAsBuffer, sizeof(m_SaveAsBuffer), "%s/scene.json",
-                          kSceneDir);
+            m_SaveAsPath = std::string(kSceneDir) + "/scene.json";
         } else {
-            std::snprintf(m_SaveAsBuffer, sizeof(m_SaveAsBuffer), "%s",
-                          m_CurrentScenePath.c_str());
+            m_SaveAsPath = m_CurrentScenePath;
         }
         m_OpenSaveAsPopup = true;
     }
@@ -1771,6 +1803,9 @@ private:
     void RebindSceneState() {
         m_CameraController.reset();
         m_Movers.clear();
+        if (m_Scene) {
+            engine::UISystem::ResetRuntimeState(*m_Scene);
+        }
 
         engine::OrthographicCamera* camera = engine::CameraSystem::GetPrimaryCamera(*m_Scene);
         if (!camera) {
@@ -1821,13 +1856,13 @@ private:
         animator.Clips.clear();
         animator.Clips.push_back(engine::AnimationClip{
             .Name = "Idle", .FirstFrame = 0, .FrameCount = 2, .FramesPerSecond = 4.0f,
-            .Loop = true});
+            .Loop = true, .Events = {}});
         animator.Clips.push_back(engine::AnimationClip{
             .Name = "Walk", .FirstFrame = 0, .FrameCount = 4, .FramesPerSecond = 9.0f,
-            .Loop = true});
+            .Loop = true, .Events = {}});
         animator.Clips.push_back(engine::AnimationClip{
             .Name = "Attack", .FirstFrame = 4, .FrameCount = 4, .FramesPerSecond = 12.0f,
-            .Loop = false});
+            .Loop = false, .Events = {}});
         animator.CurrentClip = 1;
         animator.CurrentFrame = 0;
         engine::AnimationSystem::ApplyFrame(sprite, animator);
@@ -1871,10 +1906,10 @@ private:
         animator.Clips.clear();
         animator.Clips.push_back(engine::AnimationClip{
             .Name = "Idle", .FirstFrame = 0, .FrameCount = 2, .FramesPerSecond = 4.0f,
-            .Loop = true});
+            .Loop = true, .Events = {}});
         animator.Clips.push_back(engine::AnimationClip{
             .Name = "Walk", .FirstFrame = 0, .FrameCount = 4, .FramesPerSecond = 9.0f,
-            .Loop = true});
+            .Loop = true, .Events = {}});
         animator.CurrentClip = 0;
         animator.CurrentFrame = 0;
         engine::AnimationSystem::ApplyFrame(sprite, animator);
@@ -2092,6 +2127,147 @@ private:
         ENGINE_APP_INFO("M28 demo loaded: press Play (Raycast/Overlap/events/timers/physics API)");
     }
 
+    void CreateHudDemo() {
+        NewScene();
+
+        engine::Entity canvas = m_Scene->CreateEntity("HUDCanvas");
+        canvas.AddComponent<engine::Transform>();
+        auto& canvasComponent = canvas.AddComponent<engine::Canvas>();
+        canvasComponent.ReferenceWidth = 1280.0f;
+        canvasComponent.ReferenceHeight = 720.0f;
+
+        auto addChild = [this, canvas](const char* name, float x, float y) {
+            engine::Entity child = m_Scene->CreateEntity(name);
+            auto& transform = child.AddComponent<engine::Transform>();
+            transform.Position = {x, y, 0.0f};
+            m_Scene->SetParent(child, canvas);
+            return child;
+        };
+
+        engine::Entity topBar = addChild("HudTopBar", 0.0f, 0.0f);
+        auto& topRect = topBar.AddComponent<engine::UIRect>();
+        topRect.Size = {1280.0f, 270.0f};
+        topRect.Color = {0.06f, 0.08f, 0.12f, 0.78f};
+
+        engine::Entity scoreText = addChild("ScoreText", 40.0f, 24.0f);
+        auto& score = scoreText.AddComponent<engine::TextComponent>();
+        score.Text = "Score: 0";
+        score.FontSize = 38.0f;
+        score.Color = {1.0f, 0.88f, 0.42f, 1.0f};
+
+        engine::Entity healthText = addChild("HealthText", 40.0f, 84.0f);
+        auto& health = healthText.AddComponent<engine::TextComponent>();
+        health.Text = "Health: 100/100";
+        health.FontSize = 28.0f;
+        health.Color = {0.92f, 0.96f, 1.0f, 1.0f};
+
+        engine::Entity barBack = addChild("HealthBarBg", 40.0f, 140.0f);
+        auto& backRect = barBack.AddComponent<engine::UIRect>();
+        backRect.Size = {320.0f, 28.0f};
+        backRect.Color = {0.16f, 0.19f, 0.24f, 1.0f};
+
+        engine::Entity barFill = addChild("HealthFill", 40.0f, 140.0f);
+        auto& fillRect = barFill.AddComponent<engine::UIRect>();
+        fillRect.Size = {320.0f, 28.0f};
+        fillRect.Color = {0.30f, 0.86f, 0.45f, 1.0f};
+
+        engine::Entity healButton = addChild("HealButton", 420.0f, 112.0f);
+        auto& heal = healButton.AddComponent<engine::UIButton>();
+        heal.Label = "Heal +10";
+        heal.Size = {210.0f, 64.0f};
+        heal.FontSize = 26.0f;
+        heal.NormalColor = {0.20f, 0.48f, 0.32f, 1.0f};
+        heal.HoverColor = {0.28f, 0.64f, 0.42f, 1.0f};
+        heal.PressedColor = {0.14f, 0.34f, 0.22f, 1.0f};
+
+        engine::Entity damageButton = addChild("DamageButton", 650.0f, 112.0f);
+        auto& damage = damageButton.AddComponent<engine::UIButton>();
+        damage.Label = "Damage -10";
+        damage.Size = {210.0f, 64.0f};
+        damage.FontSize = 26.0f;
+        damage.NormalColor = {0.55f, 0.24f, 0.24f, 1.0f};
+        damage.HoverColor = {0.74f, 0.33f, 0.33f, 1.0f};
+        damage.PressedColor = {0.38f, 0.16f, 0.16f, 1.0f};
+
+        engine::Entity helpText = addChild("HelpText", 40.0f, 212.0f);
+        auto& help = helpText.AddComponent<engine::TextComponent>();
+        help.Text = "Play mode: click Heal / Damage. Score rises every 1.5s.";
+        help.FontSize = 22.0f;
+        help.Color = {0.72f, 0.78f, 0.88f, 1.0f};
+
+        auto& script = canvas.AddComponent<engine::ScriptComponent>();
+        script.ScriptPath = "scripts/hud_demo.lua";
+
+        m_HierarchyPanel.SetScene(m_Scene.get());
+        m_Dirty = true;
+        ENGINE_APP_INFO("M29 HUD demo loaded: press Play and click Heal / Damage");
+    }
+
+    void CreateAnimationAudioDemo() {
+        NewScene();
+
+        const engine::Handle<engine::Texture2D> sheet =
+            engine::ResourceManager::LoadTexture("textures/hero_sheet.png");
+        engine::Entity hero = m_Scene->CreateEntity("AnimatedHero");
+        auto& transform = hero.AddComponent<engine::Transform>();
+        transform.Position = {0.0f, 0.0f, 1.0f};
+        transform.Scale = {0.5f, 0.5f};
+        auto& sprite = hero.AddComponent<engine::SpriteRenderer>();
+        sprite.Texture = sheet;
+        sprite.Columns = 4;
+        sprite.Rows = 2;
+        auto& animator = hero.AddComponent<engine::Animator>();
+        animator.Clips.clear();
+        animator.Clips.push_back(engine::AnimationClip{
+            .Name = "Idle", .FirstFrame = 0, .FrameCount = 2, .FramesPerSecond = 4.0f,
+            .Loop = true, .Events = {}});
+        animator.Clips.push_back(engine::AnimationClip{
+            .Name = "Walk", .FirstFrame = 0, .FrameCount = 4, .FramesPerSecond = 8.0f,
+            .Loop = true, .Events = {{1, "step"}}});
+        animator.Clips.push_back(engine::AnimationClip{
+            .Name = "Attack", .FirstFrame = 4, .FrameCount = 4, .FramesPerSecond = 10.0f,
+            .Loop = false, .Events = {{1, "hit"}}});
+        animator.Transitions = {
+            {"Idle", "Walk", "walk"},
+            {"Walk", "Idle", "stop"},
+            {"*", "Attack", "attack"},
+            {"Attack", "Idle", ""},
+        };
+        animator.CurrentClip = 0;
+        animator.CurrentFrame = 0;
+        engine::AnimationSystem::ApplyFrame(sprite, animator);
+
+        auto& audio = hero.AddComponent<engine::AudioSource>();
+        audio.ClipPath = "sounds/click.wav";
+        audio.Volume = 0.6f;
+        audio.Loop = false;
+        audio.PlayOnAwake = false;
+
+        auto& script = hero.AddComponent<engine::ScriptComponent>();
+        script.ScriptPath = "scripts/animation_audio_demo.lua";
+
+        engine::Entity label = m_Scene->CreateEntity("WorldLabel");
+        label.AddComponent<engine::Transform>().Position = {-1.35f, 0.78f, 2.0f};
+        auto& text = label.AddComponent<engine::TextComponent>();
+        text.Text = "M30: Animation Events + State Machine + Audio";
+        text.FontSize = 0.16f;
+        text.Color = {0.90f, 0.95f, 1.0f, 1.0f};
+
+        m_HierarchyPanel.SetScene(m_Scene.get());
+        m_Dirty = true;
+        ENGINE_APP_INFO("M30 demo loaded: press Play (triggers, events, audio APIs)");
+    }
+
+    void CreateDinoDemo() {
+        // 範例專案:載入 scenes/dino_runner.json 與 assets/ 內的 Dino 素材。
+        LoadSceneFrom("scenes/dino_runner.json");
+        if (m_Scene && m_Scene->GetEntityCount() > 1) {
+            ENGINE_APP_INFO("M31 Dino Runner demo loaded: press Play (Up/W jump, Down/S duck, R restart)");
+        } else {
+            ENGINE_APP_WARN("Dino Runner scene not found: scenes/dino_runner.json");
+        }
+    }
+
     void CreateTextures() {
         // 同一個路徑載入兩次:第二次應命中快取,不會再建立 GPU 貼圖。
         m_Texture = engine::ResourceManager::LoadTexture("textures/checker.png");
@@ -2217,11 +2393,11 @@ private:
     bool m_OpenUnsavedPopup = false;
     PendingDocAction m_PendingAction = PendingDocAction::None;
     std::string m_PendingDocumentPath;
-    char m_ExportDirBuffer[256] = "export/Game";
+    std::string m_ExportDir = "export/Game";
     char m_ExportTitleBuffer[128] = "My Game";
     std::string m_ExportStatus;
-    char m_OpenPathBuffer[256] = "scene.json";
-    char m_SaveAsBuffer[256] = "scenes/scene.json";
+    std::string m_OpenScenePath = "scene.json";
+    std::string m_SaveAsPath = "scenes/scene.json";
     bool m_ShowGrid = true;
     bool m_ShowPhysicsDebug = true;
     bool m_ViewportFocused = false;
@@ -2264,7 +2440,7 @@ public:
 
 engine::Scope<engine::Application> engine::CreateApplication() {
     auto app = engine::MakeScope<engine::Application>(
-        engine::WindowDesc{.Title = "Sandbox - M28", .Width = 1280, .Height = 720});
+        engine::WindowDesc{.Title = "Sandbox - M31", .Width = 1280, .Height = 720});
 
     app->EnableImGui();
     app->PushLayer(engine::MakeScope<EscapeWatchLayer>());

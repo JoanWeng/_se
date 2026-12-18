@@ -125,3 +125,11 @@ target_link_libraries(ImportTests PRIVATE Engine)
 engine_target_warnings(ImportTests)
 
 add_test(NAME ImportTests COMMAND ImportTests)
+
+add_executable(DinoTests DinoTests.cpp)
+
+target_link_libraries(DinoTests PRIVATE Engine)
+
+engine_target_warnings(DinoTests)
+
+add_test(NAME DinoTests COMMAND DinoTests WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")

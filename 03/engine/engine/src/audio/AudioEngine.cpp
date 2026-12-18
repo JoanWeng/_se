@@ -18,6 +18,8 @@ constexpr u32 kMaxActiveSounds = 32;
 struct SoundInstance {
     u32 ID = 0;
     bool Loop = false;
+    bool Paused = false;
+    float Volume = 1.0f;
     ma_sound Sound{};
 };
 
@@ -105,6 +107,7 @@ SoundHandle AudioEngine::PlaySound(const std::string& path, float volume, bool l
     auto instance = std::make_unique<SoundInstance>();
     instance->ID = s_NextID++;
     instance->Loop = loop;
+    instance->Volume = std::clamp(volume, 0.0f, 4.0f);
 
     const ma_result result = ma_sound_init_from_file(
         &s_Engine, resolved.c_str(), MA_SOUND_FLAG_DECODE, nullptr, nullptr,
@@ -115,7 +118,7 @@ SoundHandle AudioEngine::PlaySound(const std::string& path, float volume, bool l
         return {};
     }
 
-    ma_sound_set_volume(&instance->Sound, std::clamp(volume, 0.0f, 4.0f));
+    ma_sound_set_volume(&instance->Sound, instance->Volume);
     ma_sound_set_looping(&instance->Sound, loop ? MA_TRUE : MA_FALSE);
 
     if (ma_sound_start(&instance->Sound) != MA_SUCCESS) {
@@ -142,6 +145,83 @@ void AudioEngine::StopAll() {
         ma_sound_uninit(&instance->Sound);
     }
     s_Sounds.clear();
+}
+
+bool AudioEngine::PauseSound(SoundHandle handle) {
+    if (!handle.IsValid() || !s_Initialized) {
+        return false;
+    }
+    const auto it = s_Sounds.find(handle.ID);
+    if (it == s_Sounds.end() || it->second->Paused) {
+        return false;
+    }
+    it->second->Paused = true;
+    ma_sound_stop(&it->second->Sound);
+    return true;
+}
+
+bool AudioEngine::ResumeSound(SoundHandle handle) {
+    if (!handle.IsValid() || !s_Initialized) {
+        return false;
+    }
+    const auto it = s_Sounds.find(handle.ID);
+    if (it == s_Sounds.end() || !it->second->Paused) {
+        return false;
+    }
+    it->second->Paused = false;
+    if (ma_sound_start(&it->second->Sound) != MA_SUCCESS) {
+        it->second->Paused = true;
+        return false;
+    }
+    return true;
+}
+
+bool AudioEngine::IsSoundPlaying(SoundHandle handle) {
+    if (!handle.IsValid() || !s_Initialized) {
+        return false;
+    }
+    const auto it = s_Sounds.find(handle.ID);
+    if (it == s_Sounds.end() || it->second->Paused || IsFinished(*it->second)) {
+        return false;
+    }
+    return ma_sound_is_playing(&it->second->Sound) == MA_TRUE;
+}
+
+bool AudioEngine::SetSoundVolume(SoundHandle handle, float volume) {
+    if (!handle.IsValid() || !s_Initialized) {
+        return false;
+    }
+    const auto it = s_Sounds.find(handle.ID);
+    if (it == s_Sounds.end()) {
+        return false;
+    }
+    it->second->Volume = std::clamp(volume, 0.0f, 4.0f);
+    ma_sound_set_volume(&it->second->Sound, it->second->Volume);
+    return true;
+}
+
+float AudioEngine::GetSoundVolume(SoundHandle handle) {
+    if (!handle.IsValid() || !s_Initialized) {
+        return 0.0f;
+    }
+    const auto it = s_Sounds.find(handle.ID);
+    if (it == s_Sounds.end()) {
+        return 0.0f;
+    }
+    return it->second->Volume;
+}
+
+bool AudioEngine::SetSoundLooping(SoundHandle handle, bool loop) {
+    if (!handle.IsValid() || !s_Initialized) {
+        return false;
+    }
+    const auto it = s_Sounds.find(handle.ID);
+    if (it == s_Sounds.end()) {
+        return false;
+    }
+    it->second->Loop = loop;
+    ma_sound_set_looping(&it->second->Sound, loop ? MA_TRUE : MA_FALSE);
+    return true;
 }
 
 void AudioEngine::SetMasterVolume(float volume) {

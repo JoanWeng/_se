@@ -68,6 +68,69 @@ void AudioSystem::StopScene(Scene& scene) {
     }
 }
 
+bool AudioSystem::PlaySource(Scene& scene, Entity entity) {
+    if (!entity.IsValid() || entity.GetScene() != &scene) {
+        return false;
+    }
+    auto* source = scene.GetRegistry().try_get<AudioSource>(entity.GetHandle());
+    if (!source || source->ClipPath.empty() || !AudioEngine::IsInitialized()) {
+        return false;
+    }
+    if (source->RuntimeSoundID != 0) {
+        AudioEngine::StopSound(SoundHandle{source->RuntimeSoundID});
+        source->RuntimeSoundID = 0;
+    }
+    const float listenerVolume = GetListenerVolume(scene);
+    const SoundHandle sound = AudioEngine::PlaySound(
+        source->ClipPath, std::clamp(source->Volume, 0.0f, 4.0f) * listenerVolume,
+        source->Loop);
+    source->RuntimeSoundID = sound.ID;
+    source->Started = sound.IsValid();
+    return sound.IsValid();
+}
+
+void AudioSystem::StopSource(Scene& scene, Entity entity) {
+    if (!entity.IsValid() || entity.GetScene() != &scene) {
+        return;
+    }
+    auto* source = scene.GetRegistry().try_get<AudioSource>(entity.GetHandle());
+    if (!source) {
+        return;
+    }
+    if (source->RuntimeSoundID != 0) {
+        AudioEngine::StopSound(SoundHandle{source->RuntimeSoundID});
+    }
+    source->RuntimeSoundID = 0;
+    source->Started = false;
+}
+
+bool AudioSystem::SetSourceVolume(Scene& scene, Entity entity, float volume) {
+    if (!entity.IsValid() || entity.GetScene() != &scene) {
+        return false;
+    }
+    auto* source = scene.GetRegistry().try_get<AudioSource>(entity.GetHandle());
+    if (!source) {
+        return false;
+    }
+    source->Volume = std::clamp(volume, 0.0f, 4.0f);
+    if (source->RuntimeSoundID != 0 && AudioEngine::IsInitialized()) {
+        AudioEngine::SetSoundVolume(SoundHandle{source->RuntimeSoundID},
+                                    source->Volume * GetListenerVolume(scene));
+    }
+    return true;
+}
+
+bool AudioSystem::IsSourcePlaying(const Scene& scene, Entity entity) {
+    if (!entity.IsValid() || entity.GetScene() != &scene) {
+        return false;
+    }
+    const auto* source = scene.GetRegistry().try_get<AudioSource>(entity.GetHandle());
+    if (!source || source->RuntimeSoundID == 0) {
+        return false;
+    }
+    return AudioEngine::IsSoundPlaying(SoundHandle{source->RuntimeSoundID});
+}
+
 u32 AudioSystem::GetActiveSourceCount(const Scene& scene) {
     u32 count = 0;
     for (auto [handle, source] :

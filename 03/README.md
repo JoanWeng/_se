@@ -1,6 +1,6 @@
 # 作業03:C++ 遊戲引擎基礎架構
 
-規劃與設計筆記見 [`專案架構.md`](專案架構.md)。目前完成 **M28 物理與腳本 API 擴充**(2D-only,已清除 3D 模組)。
+規劃與設計筆記見 [`專案架構.md`](專案架構.md)。目前完成 **M31 Dino Runner 範例專案 / 編輯器路徑欄位整合**,並包含 **M30 動畫與音訊 / M29 文字與 HUD(UI)**(2D-only,已清除 3D 模組)。
 
 ## 目前的完成項目
 
@@ -77,7 +77,7 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-`EngineTests` 驗證 EventDispatcher 的型別分派與 `handled`、LayerStack 的排序/攔截/Detach,以及無視窗時 Input 的安全預設值。`RendererTests` 驗證 `BufferLayout` 的 stride/offset 與資料型別大小,以及 `OrthographicCamera` 的投影、縮放與位置換算。`SceneTests` 驗證 Entity 元件的增刪查、`TransformSystem` 的矩陣組合、`CameraSystem` 的主相機選擇與 UUID 格式。`ResourceTests` 驗證同 key 去重、load/hit 統計、Release 後所有 Handle 失效與重新載入。`SceneSerializerTests` 驗證 JSON round-trip(UUID、Transform、Sprite、Camera、Rigidbody2D/BoxCollider2D、Script)與錯誤檔案的處理。`PhysicsTests` 驗證靜態地面、動態剛體落下、圓形碰撞器、碰撞圖層遮罩、Raycast/Overlap 與 world 初始化/釋放。`ScriptTests` 驗證 Lua 腳本載入、OnUpdate 修改 Transform、刪除 Entity 後釋放腳本。`GizmoTests` 驗證 Snap、Gizmo 命中測試、移動/旋轉/縮放拖曳(含父矩陣換算)與相機平移。`EditorHistoryTests` 驗證 Undo/Redo 堆疊上限、分支清除與場景快照字串序列化。`PrefabTests` 驗證 Prefab 儲存、實例化 UUID 隔離、元件/階層複製、更新重載、快照 round-trip,以及 Entity Duplicate 與 Copy/Paste。`AnimationTilemapTests` 驗證 frame UV、動畫播放/循環/暫停、場景序列化與 tile 碰撞。`AudioRuntimeTests` 驗證音訊元件序列化與物理除錯形狀輸出。`ExportTests` 驗證命令列解析、資產收集與匯出流程。`ScriptApiTests` 驗證 Lua 輸入 API、PlaySound/PlayAnimation 與按鍵名稱對應。`CollisionScriptTests` 驗證實體碰撞 Enter/Stay/Exit、感測器 Trigger 回呼、Lua FindEntity/Spawn/Destroy/SetTag/HasComponent/GetScale/SetVelocity、示範腳本與 IsTrigger 序列化,以及 M28 的 Lua 物理 API、After 計時器、Listen/Emit、FindEntitiesByTag、OnDestroy 與腳本熱重載。`ImportTests` 驗證圖片匯入 textures/、同名自動編號、非法路徑拒絕,以及資產重新命名/複製/移動/刪除與 UI scale。
+`EngineTests` 驗證 EventDispatcher 的型別分派與 `handled`、LayerStack 的排序/攔截/Detach,以及無視窗時 Input 的安全預設值。`RendererTests` 驗證 `BufferLayout` 的 stride/offset 與資料型別大小,以及 `OrthographicCamera` 的投影、縮放與位置換算。`SceneTests` 驗證 Entity 元件的增刪查、`TransformSystem` 的矩陣組合、`CameraSystem` 的主相機選擇與 UUID 格式。`ResourceTests` 驗證同 key 去重、load/hit 統計、Release 後所有 Handle 失效與重新載入。`SceneSerializerTests` 驗證 JSON round-trip(UUID、Transform、Sprite、Camera、Rigidbody2D/BoxCollider2D、Script)與錯誤檔案的處理。`PhysicsTests` 驗證靜態地面、動態剛體落下、圓形碰撞器、碰撞圖層遮罩、Raycast/Overlap 與 world 初始化/釋放。`ScriptTests` 驗證 Lua 腳本載入、OnUpdate 修改 Transform、刪除 Entity 後釋放腳本。`GizmoTests` 驗證 Snap、Gizmo 命中測試、移動/旋轉/縮放拖曳(含父矩陣換算)與相機平移。`EditorHistoryTests` 驗證 Undo/Redo 堆疊上限、分支清除與場景快照字串序列化。`PrefabTests` 驗證 Prefab 儲存、實例化 UUID 隔離、元件/階層複製、更新重載、快照 round-trip,以及 Entity Duplicate 與 Copy/Paste。`AnimationTilemapTests` 驗證 frame UV、動畫播放/循環/暫停、場景序列化、動畫事件/狀態機、UI 版面/按鈕點擊與 tile 碰撞。`AudioRuntimeTests` 驗證音訊元件序列化、音訊控制 API 的無裝置安全行為與物理除錯形狀輸出。`ExportTests` 驗證命令列解析、資產收集與匯出流程。`ScriptApiTests` 驗證 Lua 輸入 API、PlaySound/PlayAnimation 與按鍵名稱對應。`CollisionScriptTests` 驗證實體碰撞 Enter/Stay/Exit、感測器 Trigger 回呼、Lua FindEntity/Spawn/Destroy/SetTag/HasComponent/GetScale/SetVelocity、示範腳本與 IsTrigger 序列化,以及 M28 的 Lua 物理 API、After 計時器、Listen/Emit、FindEntitiesByTag、OnDestroy 與腳本熱重載。`ImportTests` 驗證圖片匯入 textures/、同名自動編號、非法路徑拒絕,以及資產重新命名/複製/移動/刪除與 UI scale。`DinoTests` 載入 `scenes/dino_runner.json` 與 `assets/scripts/dino_runner.lua`,驗證場景/HUD/按鈕、Dino 素材與範例專案檔案存在、Play 時分數與 Run 動畫、撞擊進入 Game Over/Hit 與最佳成績,以及點擊 Canvas Restart 按鈕重設分數、位置、縮放與動畫。
 
 ## 執行
 
@@ -87,7 +87,7 @@ ctest --test-dir build --output-on-failure
 ./build/bin/Sandbox
 ```
 
-- 標題 `Sandbox - M28`,1280x720,OpenGL 4.5 core context;`F11` 或 View > Toggle Fullscreen 切換桌面全螢幕。
+- 標題 `Sandbox - M31`,1280x720,OpenGL 4.5 core context;`F11` 或 View > Toggle Fullscreen 切換桌面全螢幕。
 - 場景先渲染到視窗大小的離屏 Framebuffer,再由 ImGui **Scene Viewport** 顯示;Scene Viewport 固定在左上(不可拖動/縮放),視窗縮放/全螢幕時 Framebuffer 同步重建。
 - **Tools** 面板(分頁 Debug / Animation / Tilemap,View 選單可叫出)顯示 Entity/Quad/Draw call/Vertex/FPS、貼圖與 shader 的 load/hit 統計、Framebuffer 尺寸、相機位置、音訊狀態與主音量,並提供 Save/Load、Play Click 按鈕與 VSync 開關。
 - **選單列/工具列**:File(New/Open/Recent/Save/Save As/Reload/Import Asset/New Asset Folder/Exit)、Edit(Undo/Redo/Copy/Paste/Duplicate/Delete Entity)、Play、View(面板開關、Tools / Animation Editor、Reset View、Reset Layout、Toggle Fullscreen)、Help;工具列提供快速新增 Empty/Sprite/Camera、Gizmo 模式、Grid/Snap 與目前場景名稱/未存星號/EDIT/PLAY/PAUSED 狀態。
@@ -101,6 +101,13 @@ ctest --test-dir build --output-on-failure
 - **Lua 實體 API**:`FindEntity(name)` 以 Tag 尋找 Entity(找不到回傳 nil)、`FindEntitiesByTag(name)` 回傳 Entity 陣列、`Spawn(name, x, y[, z])` 建立含 Transform 的 Entity、`Destroy(entity)` 延遲安全刪除(同步停止音效、物理 body 與觸發 OnDestroy)、`GetTag`/`SetTag`、`HasComponent(entity, name)`(含 CircleCollider2D)、`GetScale(entity)`、`SetVelocity(entity, vx, vy)`、`GetVelocity`、`ApplyImpulse`、`ApplyForce`、`SetGravityScale`、`Raycast(x1, y1, dx, dy, maxDist[, ignoreEntity[, includeTriggers]])`(回傳 `{entity,x,y,nx,ny,distance,trigger}` 或 nil)、`OverlapCircle(x, y, radius[, includeTriggers])`。`GetPosition/SetPosition` 與 `SetRotation` 會同步更新 Box2D body。
 - **Lua 生命週期/事件/熱重載**:腳本可實作 `OnDestroy(self)`;`After(seconds, fn)` 延遲回呼(隨 Owner 銷毀自動清理)、`Listen(event, fn)` + `Emit(event, ...)` 全域事件;Play 中修改 `assets/scripts/*.lua`(mtime 或檔案大小變動)會自動呼叫舊版 OnDestroy、清理其 listener/timer 並重新載入執行新版 OnCreate。
 - **物理查詢與圓形碰撞**:`CircleCollider2D`(Radius/Offset/Density/Friction/Restitution/IsTrigger/Layer/Mask)與 BoxCollider2D 共用碰撞圖層規則;`PhysicsSystem::Raycast` 回傳最近命中的 Entity/點/法線/距離,`OverlapCircle` 回傳重疊 Entity;物理除錯繪製以 16 邊形近似圓形。
+- **文字與 HUD / UI(M29)**:`Canvas`(參考解析度,預設 1280x720)、`UIRect`(純色矩形)、`TextComponent`(世界文字或 Canvas HUD 文字,支援字型/字級/顏色/左中右對齊)、`UIButton`(Normal/Hover/Pressed/Text 顏色與 Interactable)。Canvas 子孫以左上角為原點的參考像素排版並累積父層位置/縮放;`UISystem` 以正規化指標位置做 hit-test,更新 `Hovered`/`Pressed`/`Clicked`/`ClickCount`,並在 Sprite 之後繪製世界文字與各 Canvas(全螢幕縮放時指標同步換算)。Lua 新增 `SetText`/`GetText`/`WasButtonClicked(label)` 與 `HasComponent(..., "canvas"/"uirect"/"textcomponent"/"uibutton")`;TextComponent 字型由 `ResourceManager::LoadFont` 快取。Inspector/序列化/Prefab 全面支援。Canvas 繪製使用 Y 向上正交投影並把左上原點的 Canvas Y 轉為 `worldTop = height - uiY`(矩形、置中文字與 Canvas 文字一致),修正 HUD Demo 文字/版面上下顛倒的亂碼顯示。
+- **示範場景(M29)**:Demos > HUD / Canvas Demo (M29) 建立 Canvas、分數與血量文字、血條與 Heal/Damage 按鈕,`hud_demo.lua` 在 Play 中每 1.5 秒加分、按鈕調整血量並更新文字/血條。
+- **統一來源/目的路徑欄位**:新增可重用 `AssetPathField::Draw(label, path, kind, hint)`。所有編輯器路徑欄位皆可直接輸入、從 Assets 面板拖曳資產(或資料夾)到欄位,或按 **Browse...** 開啟內建瀏覽器挑選;瀏覽器支援 Up / Assets Root(或 Project Root)、路徑列 + Go、資料夾/檔案清單、雙擊確認、資材類型過濾、貼圖預覽與 Select/Cancel。已套用至 Inspector 的 Sprite Texture、Script Path、AudioSource Clip、TextComponent Font,以及 Tilemap 貼圖、Sandbox 的 Open Scene、Save Scene As 與 Export Game 輸出資料夾(AssetBrowserPanel 匯入對話框本身已內嵌目錄瀏覽與 Destination 下拉選單)。
+- **Dino Runner 範例專案(M31)**:`engine/scenes/dino_runner.json` 與 `engine/assets/scripts/dino_runner.lua` 提供完整 2D 跑酷示範(像素風恐龍 spritesheet、仙人掌/翼龍障礙物池、夕陽背景與地面、Canvas HUD 分數/最佳成績/提示/Restart 按鈕與跳躍/得分/撞擊音效)。Play 後 `Up`/`W` 跳躍、`Down`/`S` 蹲下閃避高空翼龍、`R` 或點擊 `Restart` 重開;分數隨時間增加、每隔 100 分播放得分音效,撞到障礙物切換 `Hit` 動畫並進入 Game Over,重開會重設位置/縮放/分數/障礙物池。Sandbox 的 `Demos > Dino Runner Demo (M31)` 可一鍵載入。可獨立攜出的範例專案位於 `engine/examples/dino_runner/`(含 `scenes/`、`assets/` 與執行說明),可用 `./build/bin/Runtime --scene examples/dino_runner/scenes/dino_runner.json` 或進入該資料夾以相對路徑執行。
+- **動畫事件與狀態機(M30)**:`AnimationClip.Events` 定義相對影格事件,抵達時呼叫 Lua `OnAnimationEvent(self, clipName, eventName)`;`Animator.Transitions` 支援 `FromClip`(或 `*`)/`ToClip`/`Trigger`,Lua 以 `SetAnimationTrigger(entity, trigger)` 觸發,Trigger 為空代表非循環片段播畢自動轉移;`PlayAnimation` 走 `AnimationSystem::PlayClip` 並派發第 0 格事件,`GetAnimationClip(entity)` 查詢目前片段。Inspector 提供片段選擇、Play/Pause、逐格前後與事件/轉移數量顯示;Animation Editor 可編輯事件(相對影格+名稱)與轉移(From/To/Trigger)。
+- **音訊控制 API(M30)**:`AudioEngine` 新增 `PauseSound`/`ResumeSound`/`IsSoundPlaying`/`SetSoundVolume`/`GetSoundVolume`/`SetSoundLooping`;Lua 新增 `StopSound`/`PauseSound`/`ResumeSound`/`SetSoundVolume`/`IsSoundPlaying`(無音訊裝置時安全回傳 false)。音訊控制 API 與 AudioSource 的 `PlayAudio`/`StopAudio`/`SetAudioVolume`/`IsAudioPlaying` 皆可從 Lua 操作;Inspector AudioSource 提供 Preview/Stop 與即時狀態。
+- **示範場景(M30)**:Demos > Animation, State Machine & Audio Demo (M30) 建立帶 Idle/Walk/Attack 片段與事件/轉移的 AnimatedHero 與 AudioSource,`animation_audio_demo.lua` 以 `After` 排程觸發 walk/attack/stop、播放/停止音訊,事件 `step`/`hit` 驅動 Console 記錄與音效。
 - **示範場景**:Demos > Collision + Entity API Demo 一鍵建立地面、綠色 Trigger 區、Bonus 與兩顆 Crate;CrateA 落地觸發 `OnCollision*` 並壓扁,Play 時 CrateB 進入 Trigger 後以 `FindEntity+Destroy` 移除 Bonus、Destroy 自己並 `Spawn` 一個 `SpawnedByLua` 標記 Entity。Demos > Physics & Scripting API Demo (M28) 建立圓形球 BallA/BallB、穿過地面的 Ghost(layer/mask)、Enemy 標籤與 `physics_api_demo.lua`,Play 時 Console 可看到 Raycast/Overlap、Listen/Emit、After、GetVelocity/ApplyImpulse/ApplyForce/SetGravityScale 與 OnDestroy 記錄。
 - **全螢幕等比縮放**:F11 切換全螢幕;編輯器以 `min(width/1280, height/720)` 為 UI scale,同步縮放字型、ImGui 樣式、Scene Viewport、工具列與所有面板位置/大小(16:9 滿版、其他比例維持等比),相機投影比例亦隨視窗更新避免變形。
 - **通用資產匯入(內建檔案瀏覽器)**:Assets 面板的 **Import...** 按鈕(或 File > Import Asset...)會開啟視覺化對話框:用 Up/Home/Project/C: Drive 按鈕、路徑列或直接點選 `[Dir]` 子資料夾瀏覽本機目錄,可匯入圖片(`.png/.jpg/.jpeg/.bmp`)、音效(`.wav`)、腳本(`.lua`)、字型(`.ttf/.otf`)與 `.prefab.json`;選取時自動帶入對應目的分類(textures/sounds/scripts/fonts/prefabs)。匯入時可從 Destination 下拉選單選擇 `assets/` 下的子資料夾,並在對話框內直接輸入名稱按 **Create Folder** 建立新目的資料夾;同名檔案自動加 `_1` 等後綴不覆蓋舊檔,完成後自動 Refresh Assets 並選取新資產。
@@ -133,6 +140,12 @@ ctest --test-dir build --output-on-failure
 ENGINE_TEST_FRAMES=15 ./build/bin/Sandbox
 ```
 
+M31 驗收通過:Canvas HUD 以一致座標換算修正亂碼顯示;Inspector/Tilemap/Sandbox 場景與匯出對話框的來源與目的路徑欄位皆支援直接輸入、Assets 拖放與 Browse... 瀏覽器;Dino Runner 範例場景與可攜式範例專案可從 Sandbox Demo 載入並以 Runtime 執行,跳躍/得分/撞擊/Game Over/Restart 流程由 `DinoTests` 自動驗證。
+
+M30 驗收通過:動畫片段可設定事件並在抵達影格時呼叫 Lua `OnAnimationEvent`;Animator 可設定狀態機轉移(含 trigger 與非循環播畢自動轉移),`SetAnimationTrigger`/`GetAnimationClip`/`PlayClip` 行為一致且 Inspector/Animation Editor/序列化/Prefab 同步;AudioEngine 與 Lua 新增暫停/繼續/停止/音量/播放查詢 API,無音訊裝置或無效 handle 安全回傳;Runtime 與 Sandbox 皆更新 UI/文字繪製與指標換算。Demos > Animation, State Machine & Audio Demo (M30) 可直接觀察事件、狀態轉移與音訊控制。`AnimationTilemapTests`、`AudioRuntimeTests`、`ScriptApiTests` 通過。
+
+M29 驗收通過:新增 `Canvas`/`UIRect`/`TextComponent`/`UIButton`,UISystem 完成 Canvas 子孫排版、按鈕 hover/press/click 狀態與世界文字/Canvas UI 繪製,Inspector/序列化/Prefab 完整支援;Lua 新增 `SetText`/`GetText`/`WasButtonClicked`;Demos > HUD / Canvas Demo (M29) 以分數、血量文字/血條與 Heal/Damage 按鈕示範。`AnimationTilemapTests`(含 M29 UI 測試)通過。
+
 M28 驗收通過:新增 `CircleCollider2D` 與 Box/Circle 的碰撞 Layer/Mask,Inspector/序列化/Prefab/物理除錯形狀同步支援;`PhysicsSystem::Raycast`/`OverlapCircle` 可由 C++ 與 Lua 呼叫;Lua 新增 `OnDestroy`、`After`、`Listen/Emit`、`FindEntitiesByTag`、`GetVelocity`/`ApplyImpulse`/`ApplyForce`/`SetGravityScale`,Play 中修改腳本檔會自動熱重載(先執行舊版 OnDestroy、清掉舊 listener/timer 再載入新版)。Demos > Physics & Scripting API Demo (M28) 可直接在 Console 看到 Raycast/Overlap、事件、計時器、物理 API 與圓形碰撞/圖層過濾。`PhysicsTests`、`PrefabTests`、`CollisionScriptTests` 通過,16/16 測試通過,Sandbox auto-close exit 0。
 
 M27 驗收通過:New/Open/Recent/Reload/Exit 在場景未儲存時顯示 Save / Don't Save / Cancel 確認,支援 `Ctrl+S`/`Ctrl+Shift+S`/`Ctrl+O`/`Ctrl+N`;Hierarchy 右鍵與快速鍵可 Copy(`Ctrl+C`)/Paste as Child(`Ctrl+V`)/Duplicate(`Ctrl+D`),保留完整子樹與元件、產生新 UUID 並可 Undo/Redo;Assets 提供搜尋、Rename/Move/Duplicate/Delete(含路徑穿越防護與場景引用同步更新),Import Asset 支援圖片、`.wav`、`.lua`、`.ttf/.otf` 與 `.prefab.json` 並自動選分類;面板版面存於 `editor-layout.ini`(已列入 `.gitignore`),View > Reset Layout 可還原。`ImportTests`、`PrefabTests` 通過,16/16 測試通過。
@@ -162,7 +175,7 @@ M17 驗收通過:`+ Add Entity` 建立 Entity 並自動附加 Transform;Hierarch
 
 > 備註:本次環境的 WSL 9p/OneDrive I/O 使獨立 Debug configure 停滯,未完成 Debug 實測;Release 已完整驗證,Debug 建置指令相同。
 
-## 後續規劃(M19–M28)
+## 後續規劃(M19–M31)
 
 完整內容見 [`專案架構.md`](專案架構.md) 的「M18 之後」:
 
@@ -176,6 +189,9 @@ M17 驗收通過:`+ Add Entity` 建立 Entity 並自動附加 Transform;Hierarch
 8. **M26** ✅ 遊戲性擴充:碰撞/Trigger 回呼、Lua 實體 API、全螢幕等比縮放、圖片匯入
 9. **M27** ✅ 編輯器可靠性:未存確認/快捷鍵、Entity 複製貼上/重製、Assets 搜尋與檔案管理、通用匯入、版面持久化
 10. **M28** ✅ 物理與腳本 API:圓形碰撞/圖層、Raycast/Overlap、Lua 事件/計時器/熱重載/物理 API
+11. **M29** ✅ 文字與 HUD / UI:TextComponent、Canvas/UIRect/UIButton、UISystem、分數/血量/按鈕 HUD Demo
+12. **M30** ✅ 動畫與音訊:動畫事件、簡易狀態機、音訊控制 API、Inspector/Animation Editor 預覽強化、動畫/音訊 Demo
+13. **M31** ✅ Dino Runner 範例專案、Canvas 顯示修正與編輯器來源/目的路徑欄位(拖放 + 瀏覽器)
 
 ## 目前已知限制(未來里程碑處理)
 
@@ -202,9 +218,11 @@ M17 驗收通過:`+ Add Entity` 建立 Entity 並自動附加 Transform;Hierarch
 └─ engine/              # 引擎專案
    ├─ CMakeLists.txt
    ├─ cmake/            # 編譯警告設定
-   ├─ assets/           # shaders/、textures/、sounds/、scripts/、fonts/
+   ├─ assets/           # shaders/、textures/、sounds/、scripts/、fonts/(含 Dino 素材與 dino_runner.lua)
+   ├─ scenes/           # dino_runner.json(Dino Runner 場景)
+   ├─ examples/         # dino_runner/ 可獨立攜出的範例專案(scenes + assets + README)
    ├─ third_party/      # stb_image.h
-   ├─ tools/            # 產生測試貼圖的腳本
+   ├─ tools/            # 產生測試貼圖與 Dino 素材/音效的腳本(make_dino_assets.py)
    ├─ engine/           # Engine 靜態庫(include=公開標頭, src=實作)
    │  ├─ include/engine/
    │  │  ├─ events/     # Event、EventDispatcher、各類事件

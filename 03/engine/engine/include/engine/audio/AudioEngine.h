@@ -26,6 +26,14 @@ public:
     static void StopSound(SoundHandle handle);
     static void StopAll();
 
+    // M30 音訊控制 API;未初始化或無效 handle 時安全回傳 false / 0。
+    static bool PauseSound(SoundHandle handle);
+    static bool ResumeSound(SoundHandle handle);
+    static bool IsSoundPlaying(SoundHandle handle);
+    static bool SetSoundVolume(SoundHandle handle, float volume);
+    static float GetSoundVolume(SoundHandle handle);
+    static bool SetSoundLooping(SoundHandle handle, bool loop);
+
     static void SetMasterVolume(float volume);
     static float GetMasterVolume();
 

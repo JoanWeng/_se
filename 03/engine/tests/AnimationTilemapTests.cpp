@@ -1,3 +1,4 @@
+#include <engine/FileSystem.h>
 #include <engine/Log.h>
 #include <engine/scene/Components.h>
 #include <engine/scene/Entity.h>
@@ -5,9 +6,12 @@
 #include <engine/scene/SceneSerializer.h>
 #include <engine/scene/systems/AnimationSystem.h>
 #include <engine/scene/systems/PhysicsSystem.h>
+#include <engine/scene/systems/ScriptSystem.h>
+#include <engine/scene/systems/UISystem.h>
 
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <string>
 
 namespace {
@@ -54,7 +58,7 @@ void TestAnimationPlayback() {
     animator.Clips.clear();
     animator.Clips.push_back(AnimationClip{
         .Name = "Walk", .FirstFrame = 0, .FrameCount = 4, .FramesPerSecond = 10.0f,
-        .Loop = true});
+        .Loop = true, .Events = {}});
 
     AnimationSystem::Update(scene, 0.1f);
     Check(animator.CurrentFrame == 1, "animation advances one frame");
@@ -92,13 +96,33 @@ void TestSceneSerialization() {
     animator.Clips.clear();
     animator.Clips.push_back(AnimationClip{
         .Name = "Idle", .FirstFrame = 0, .FrameCount = 2, .FramesPerSecond = 4.0f,
-        .Loop = true});
+        .Loop = true, .Events = {}});
     animator.Clips.push_back(AnimationClip{
         .Name = "Attack", .FirstFrame = 4, .FrameCount = 4, .FramesPerSecond = 12.0f,
-        .Loop = false});
+        .Loop = false, .Events = {}});
+    animator.Clips[1].Events = {{1, "hit"}, {2, "swing"}};
+    animator.Transitions = {{"Idle", "Attack", "attack"}, {"Attack", "Idle", ""}};
     animator.CurrentClip = 1;
     animator.CurrentFrame = 5;
     animator.Playing = false;
+
+    auto& canvas = entity.AddComponent<Canvas>();
+    canvas.ReferenceWidth = 1024.0f;
+    canvas.ReferenceHeight = 576.0f;
+    auto& uiRect = entity.AddComponent<UIRect>();
+    uiRect.Size = {300.0f, 40.0f};
+    uiRect.Color = {0.1f, 0.2f, 0.3f, 0.9f};
+    auto& text = entity.AddComponent<TextComponent>();
+    text.Text = "Score: 42";
+    text.FontPath = "fonts/DejaVuSans.ttf";
+    text.FontSize = 30.0f;
+    text.Alignment = 1;
+    auto& button = entity.AddComponent<UIButton>();
+    button.Label = "Start";
+    button.Size = {220.0f, 64.0f};
+    button.Interactable = false;
+    button.Hovered = true;
+    button.ClickCount = 9;
 
     auto& tilemap = entity.AddComponent<Tilemap>();
     tilemap.Width = 3;
@@ -137,6 +161,19 @@ void TestSceneSerialization() {
         Check(restoredAnimator.CurrentClip == 1 && restoredAnimator.CurrentFrame == 5 &&
                   !restoredAnimator.Playing,
               "animator runtime selection round-trips");
+        Check(restoredSprite.Columns == 4 && restoredAnimator.Clips.size() == 2,
+              "sprite/animator still present for M30 assertions");
+        Check(restoredAnimator.Clips[1].Events.size() == 2 &&
+                  restoredAnimator.Clips[1].Events[0].Frame == 1 &&
+                  restoredAnimator.Clips[1].Events[0].Name == "hit" &&
+                  restoredAnimator.Clips[1].Events[1].Name == "swing",
+              "animation clip events round-trip");
+        Check(restoredAnimator.Transitions.size() == 2 &&
+                  restoredAnimator.Transitions[0].FromClip == "Idle" &&
+                  restoredAnimator.Transitions[0].ToClip == "Attack" &&
+                  restoredAnimator.Transitions[0].Trigger == "attack" &&
+                  restoredAnimator.Transitions[1].Trigger.empty(),
+              "animation state machine transitions round-trip");
         Check(Near(restoredSprite.TexCoords.x, 0.25f) &&
                   Near(restoredSprite.TexCoords.y, 0.5f),
               "restored sprite shows animator frame");
@@ -150,8 +187,184 @@ void TestSceneSerialization() {
               "tilemap atlas round-trips");
         Check(restoredTilemap.Tiles == std::vector<int>({0, 1, -1, 3, 2, 0}),
               "tilemap cells round-trip");
+
+        Check(restored.HasComponent<Canvas>() &&
+                  Near(restored.GetComponent<Canvas>().ReferenceWidth, 1024.0f) &&
+                  Near(restored.GetComponent<Canvas>().ReferenceHeight, 576.0f),
+              "canvas reference resolution round-trips");
+        Check(restored.HasComponent<UIRect>() &&
+                  Near(restored.GetComponent<UIRect>().Size.x, 300.0f) &&
+                  Near(restored.GetComponent<UIRect>().Color.w, 0.9f),
+              "ui rect round-trips");
+        const auto& restoredText = restored.GetComponent<TextComponent>();
+        Check(restoredText.Text == "Score: 42" && restoredText.Alignment == 1 &&
+                  Near(restoredText.FontSize, 30.0f),
+              "text component round-trips");
+        const auto& restoredButton = restored.GetComponent<UIButton>();
+        Check(restoredButton.Label == "Start" && !restoredButton.Interactable &&
+                  Near(restoredButton.Size.x, 220.0f) && !restoredButton.Hovered &&
+                  restoredButton.ClickCount == 0,
+              "ui button fields round-trip and runtime state resets");
     }
     Check(found, "restored animated tilemap entity exists");
+}
+
+void TestM29UISystemInput() {
+    using namespace engine;
+    Scene scene;
+    Entity canvas = scene.CreateEntity("Canvas");
+    auto& canvasData = canvas.AddComponent<Canvas>();
+    canvasData.ReferenceWidth = 1280.0f;
+    canvasData.ReferenceHeight = 720.0f;
+
+    Entity buttonEntity = scene.CreateEntity("HealButton");
+    auto& buttonTransform = buttonEntity.AddComponent<Transform>();
+    buttonTransform.Position = {100.0f, 100.0f, 0.0f};
+    auto& button = buttonEntity.AddComponent<UIButton>();
+    button.Label = "Heal";
+    button.Size = {200.0f, 50.0f};
+    Check(scene.SetParent(buttonEntity, canvas), "button parented to canvas");
+
+    glm::vec2 topLeft;
+    glm::vec2 scale;
+    Entity resolvedCanvas;
+    Check(UISystem::ResolveCanvasRect(scene, buttonEntity, topLeft, scale, &resolvedCanvas),
+          "canvas child resolves layout");
+    Check(Near(topLeft.x, 100.0f) && Near(topLeft.y, 100.0f) &&
+              Near(scale.x, 1.0f) && resolvedCanvas == canvas,
+          "direct child uses top-left pixel offset");
+
+    UIInputState input;
+    input.Pointer = {150.0f / 1280.0f, 120.0f / 720.0f};
+    input.PointerDown = true;
+    input.PointerPressed = true;
+    UISystem::Update(scene, input);
+    Check(button.Hovered && button.Pressed && !button.Clicked,
+          "pointer press hovers and presses button");
+
+    input.PointerPressed = false;
+    input.PointerDown = false;
+    input.PointerReleased = true;
+    UISystem::Update(scene, input);
+    Check(button.Clicked && button.ClickCount == 1 && !button.Pressed,
+          "release inside button clicks once");
+
+    input.PointerReleased = false;
+    UISystem::Update(scene, input);
+    Check(!button.Clicked && button.ClickCount == 1,
+          "click flag clears on next update");
+
+    input.Pointer = {10.0f / 1280.0f, 10.0f / 720.0f};
+    input.PointerDown = true;
+    input.PointerPressed = true;
+    input.PointerReleased = true;
+    UISystem::Update(scene, input);
+    Check(!button.Hovered && button.ClickCount == 1, "outside pointer does not click");
+
+    button.Interactable = false;
+    input.Pointer = {150.0f / 1280.0f, 120.0f / 720.0f};
+    input.PointerDown = true;
+    input.PointerPressed = true;
+    input.PointerReleased = true;
+    UISystem::Update(scene, input);
+    Check(!button.Hovered && button.ClickCount == 1,
+          "non-interactable button ignores clicks");
+    button.Interactable = true;
+
+    // 巢狀 UI:父層位置與縮放會影響子孫版面。
+    Entity panel = scene.CreateEntity("Panel");
+    auto& panelTransform = panel.AddComponent<Transform>();
+    panelTransform.Position = {100.0f, 100.0f, 0.0f};
+    panelTransform.Scale = {2.0f, 2.0f};
+    Check(scene.SetParent(panel, canvas), "panel parented to canvas");
+    Entity child = scene.CreateEntity("Child");
+    child.AddComponent<Transform>().Position = {10.0f, 20.0f, 0.0f};
+    Check(scene.SetParent(child, panel), "child parented to panel");
+    Check(UISystem::ResolveCanvasRect(scene, child, topLeft, scale),
+          "nested canvas child resolves");
+    Check(Near(topLeft.x, 120.0f) && Near(topLeft.y, 140.0f) &&
+              Near(scale.x, 2.0f) && Near(scale.y, 2.0f),
+          "nested layout accumulates position and scale");
+}
+
+void TestM30AnimationEventsAndStateMachine() {
+    using namespace engine;
+    const char* scriptPath = "animation-event-test.lua";
+    const char* scriptSource = R"(
+local Api = {}
+function Api.OnCreate(self) end
+function Api.OnUpdate(self, dt) end
+function Api.OnAnimationEvent(self, clip, eventName)
+    local textEntity = FindEntity("EventText")
+    if textEntity then
+        SetText(textEntity, clip .. ":" .. eventName)
+    end
+end
+return Api
+)";
+    Check(FileSystem::WriteTextFile(scriptPath, scriptSource), "event script written");
+    Check(ScriptSystem::Init(), "script system initializes for animation events");
+
+    Scene scene;
+    Entity hero = scene.CreateEntity("Hero");
+    auto& sprite = hero.AddComponent<SpriteRenderer>();
+    sprite.Columns = 4;
+    sprite.Rows = 2;
+    auto& animator = hero.AddComponent<Animator>();
+    animator.Clips.clear();
+    animator.Clips.push_back(AnimationClip{
+        .Name = "Idle", .FirstFrame = 0, .FrameCount = 2, .FramesPerSecond = 4.0f,
+        .Loop = true, .Events = {}});
+    animator.Clips.push_back(AnimationClip{
+        .Name = "Walk", .FirstFrame = 0, .FrameCount = 4, .FramesPerSecond = 8.0f,
+        .Loop = true, .Events = {{1, "step"}}});
+    animator.Clips.push_back(AnimationClip{
+        .Name = "Attack", .FirstFrame = 4, .FrameCount = 4, .FramesPerSecond = 10.0f,
+        .Loop = false, .Events = {{1, "hit"}}});
+    animator.Transitions = {
+        {"Idle", "Walk", "walk"},
+        {"Walk", "Idle", "stop"},
+        {"*", "Attack", "attack"},
+        {"Attack", "Idle", ""},
+    };
+    hero.AddComponent<ScriptComponent>().ScriptPath = scriptPath;
+    AnimationSystem::ApplyFrame(sprite, animator);
+
+    Entity eventText = scene.CreateEntity("EventText");
+    eventText.AddComponent<Transform>();
+    eventText.AddComponent<TextComponent>().Text = "";
+
+    ScriptSystem::Update(scene, 0.001f);
+    AnimationSystem::Update(scene, 0.01f);
+    Check(eventText.GetComponent<TextComponent>().Text.empty(),
+          "no animation event before event frame");
+
+    Check(AnimationSystem::Trigger(scene, hero, "walk"), "queue walk trigger");
+    AnimationSystem::Update(scene, 0.01f);
+    Check(AnimationSystem::GetCurrentClipName(animator) == "Walk" &&
+              animator.CurrentFrame == 0,
+          "trigger transitions Idle -> Walk");
+    AnimationSystem::Update(scene, 0.3f);
+    Check(eventText.GetComponent<TextComponent>().Text == "Walk:step",
+          "Walk frame event reaches Lua OnAnimationEvent");
+
+    Check(AnimationSystem::Trigger(scene, hero, "attack"), "queue attack trigger");
+    AnimationSystem::Update(scene, 0.001f);
+    Check(AnimationSystem::GetCurrentClipName(animator) == "Attack",
+          "wildcard trigger transitions to Attack");
+    AnimationSystem::Update(scene, 0.15f);
+    Check(eventText.GetComponent<TextComponent>().Text == "Attack:hit",
+          "Attack frame event reaches Lua OnAnimationEvent");
+
+    AnimationSystem::Update(scene, 0.6f);
+    Check(AnimationSystem::GetCurrentClipName(animator) == "Idle" &&
+              animator.CurrentFrame == 0,
+          "non-loop Attack auto transitions to Idle on finish");
+
+    Check(AnimationSystem::PlayClip(scene, hero, "Walk"), "PlayClip switches immediately");
+    ScriptSystem::Shutdown();
+    std::error_code error;
+    std::filesystem::remove(scriptPath, error);
 }
 
 void TestTilemapCollision() {
@@ -195,6 +408,8 @@ int main() {
     TestAnimationPlayback();
     TestSceneSerialization();
     TestTilemapCollision();
+    TestM29UISystemInput();
+    TestM30AnimationEventsAndStateMachine();
 
     if (g_Failures == 0) {
         std::printf("AnimationTilemapTests: all passed\n");

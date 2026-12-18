@@ -1,4 +1,5 @@
 #include <engine/Log.h>
+#include <engine/audio/AudioEngine.h>
 #include <engine/scene/Components.h>
 #include <engine/scene/Entity.h>
 #include <engine/scene/Scene.h>
@@ -79,6 +80,28 @@ void TestAudioSystemWithoutDevice() {
     AudioSystem::StopScene(scene);
     Check(!source.Started && source.RuntimeSoundID == 0,
           "StopScene resets source state");
+
+    // M30 音訊控制 API:無裝置/無效 handle 時安全回傳,不崩潰。
+    const SoundHandle invalid;
+    Check(!AudioEngine::PauseSound(invalid), "PauseSound safe without device");
+    Check(!AudioEngine::ResumeSound(invalid), "ResumeSound safe without device");
+    Check(!AudioEngine::IsSoundPlaying(invalid), "IsSoundPlaying safe without device");
+    Check(!AudioEngine::SetSoundVolume(invalid, 0.5f),
+          "SetSoundVolume safe without device");
+    Check(AudioEngine::GetSoundVolume(invalid) == 0.0f,
+          "GetSoundVolume returns 0 without device");
+    Check(!AudioEngine::SetSoundLooping(invalid, true),
+          "SetSoundLooping safe without device");
+
+    Check(!AudioSystem::PlaySource(scene, entity),
+          "PlaySource fails safely without audio device");
+    Check(AudioSystem::SetSourceVolume(scene, entity, 0.4f) &&
+              source.Volume > 0.39f && source.Volume < 0.41f,
+          "SetSourceVolume updates AudioSource volume");
+    AudioSystem::SetSourceVolume(scene, entity, 1.0f);
+    AudioSystem::StopSource(scene, entity);
+    Check(!AudioSystem::IsSourcePlaying(scene, entity),
+          "IsSourcePlaying false without audio device");
 }
 
 void TestPhysicsDebugShapes() {

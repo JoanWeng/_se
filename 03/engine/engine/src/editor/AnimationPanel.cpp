@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <string>
+#include <utility>
 
 namespace engine {
 
@@ -227,6 +228,97 @@ void AnimationPanel::DrawContents() {
         }
         ImGui::SameLine();
         ImGui::Text("Current: %d", animator.CurrentFrame);
+    }
+
+    ImGui::Separator();
+    ImGui::Text("Animation Events (relative frame)");
+    int removeEventIndex = -1;
+    for (int i = 0; i < static_cast<int>(clip.Events.size()); ++i) {
+        ImGui::PushID(i);
+        AnimationEvent& event = clip.Events[static_cast<std::size_t>(i)];
+        const int maxEventFrame = std::max(0, clip.FrameCount - 1);
+        ImGui::SetNextItemWidth(80.0f);
+        if (ImGui::DragInt("Frame##Event", &event.Frame, 0.1f, 0, maxEventFrame)) {
+            event.Frame = std::clamp(event.Frame, 0, maxEventFrame);
+        }
+        TrackItem("Edit Animation Event Frame", clickBefore);
+        char eventName[128];
+        CopyToBuffer(eventName, sizeof(eventName), event.Name);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(150.0f);
+        if (ImGui::InputText("Name##Event", eventName, sizeof(eventName))) {
+            event.Name = eventName;
+        }
+        TrackItem("Edit Animation Event Name", clickBefore);
+        ImGui::SameLine();
+        if (ImGui::Button("Remove##Event")) {
+            removeEventIndex = i;
+        }
+        ImGui::PopID();
+    }
+    if (removeEventIndex >= 0) {
+        const std::string before = CaptureScene();
+        clip.Events.erase(clip.Events.begin() + removeEventIndex);
+        CommitEdit("Remove Animation Event", before);
+        ImGui::EndDisabled();
+        return;
+    }
+    if (ImGui::Button("Add Event")) {
+        const std::string before = CaptureScene();
+        clip.Events.push_back(AnimationEvent{0, "event"});
+        CommitEdit("Add Animation Event", before);
+    }
+
+    ImGui::Separator();
+    ImGui::Text("State Machine Transitions");
+    ImGui::TextDisabled("Empty trigger = auto transition when clip finishes.");
+    int removeTransitionIndex = -1;
+    for (int i = 0; i < static_cast<int>(animator.Transitions.size()); ++i) {
+        ImGui::PushID(1000 + i);
+        AnimationTransition& transition = animator.Transitions[static_cast<std::size_t>(i)];
+        char fromBuffer[128];
+        char toBuffer[128];
+        char triggerBuffer[128];
+        CopyToBuffer(fromBuffer, sizeof(fromBuffer), transition.FromClip);
+        CopyToBuffer(toBuffer, sizeof(toBuffer), transition.ToClip);
+        CopyToBuffer(triggerBuffer, sizeof(triggerBuffer), transition.Trigger);
+        ImGui::SetNextItemWidth(100.0f);
+        if (ImGui::InputText("From", fromBuffer, sizeof(fromBuffer))) {
+            transition.FromClip = fromBuffer;
+        }
+        TrackItem("Edit Transition From", clickBefore);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(100.0f);
+        if (ImGui::InputText("To", toBuffer, sizeof(toBuffer))) {
+            transition.ToClip = toBuffer;
+        }
+        TrackItem("Edit Transition To", clickBefore);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(100.0f);
+        if (ImGui::InputText("Trigger", triggerBuffer, sizeof(triggerBuffer))) {
+            transition.Trigger = triggerBuffer;
+        }
+        TrackItem("Edit Transition Trigger", clickBefore);
+        ImGui::SameLine();
+        if (ImGui::Button("Remove##Transition")) {
+            removeTransitionIndex = i;
+        }
+        ImGui::PopID();
+    }
+    if (removeTransitionIndex >= 0) {
+        const std::string before = CaptureScene();
+        animator.Transitions.erase(animator.Transitions.begin() + removeTransitionIndex);
+        CommitEdit("Remove Animation Transition", before);
+        ImGui::EndDisabled();
+        return;
+    }
+    if (ImGui::Button("Add Transition")) {
+        const std::string before = CaptureScene();
+        AnimationTransition transition;
+        transition.FromClip = clip.Name;
+        transition.ToClip = animator.Clips.empty() ? std::string{} : animator.Clips[0].Name;
+        animator.Transitions.push_back(std::move(transition));
+        CommitEdit("Add Animation Transition", before);
     }
 
     ImGui::EndDisabled();

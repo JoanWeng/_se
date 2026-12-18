@@ -2,6 +2,7 @@
 
 #include <engine/UUID.h>
 #include <engine/editor/AssetBrowserPanel.h>
+#include <engine/editor/AssetPathField.h>
 #include <engine/editor/EditorHistory.h>
 #include <engine/editor/Prefab.h>
 #include <engine/scene/SceneSerializer.h>
@@ -11,6 +12,7 @@
 #include <engine/scene/Components.h>
 #include <engine/scene/Scene.h>
 #include <engine/scene/systems/AnimationSystem.h>
+#include <engine/scene/systems/AudioSystem.h>
 #include <engine/scene/systems/PhysicsSystem.h>
 
 #include <imgui.h>
@@ -367,6 +369,24 @@ void SceneHierarchyPanel::AddComponentMenu() {
             tilemap.Tiles.assign(static_cast<std::size_t>(tilemap.Width * tilemap.Height), -1);
         });
     }
+    if (!m_Selected.HasComponent<Canvas>()) {
+        any = true;
+        addComponent("Canvas", [this] { m_Selected.AddComponent<Canvas>(); });
+    }
+    if (!m_Selected.HasComponent<UIRect>()) {
+        any = true;
+        addComponent("UIRect", [this] { m_Selected.AddComponent<UIRect>(); });
+    }
+    if (!m_Selected.HasComponent<TextComponent>()) {
+        any = true;
+        addComponent("TextComponent", [this] {
+            m_Selected.AddComponent<TextComponent>();
+        });
+    }
+    if (!m_Selected.HasComponent<UIButton>()) {
+        any = true;
+        addComponent("UIButton", [this] { m_Selected.AddComponent<UIButton>(); });
+    }
 
     if (!any) {
         ImGui::TextDisabled("All components already added");
@@ -659,16 +679,15 @@ void SceneHierarchyPanel::DrawInspector() {
             std::string path = ResourceManager::IsInitialized()
                                    ? ResourceManager::GetTexturePath(sprite->Texture)
                                    : std::string{};
-            char texturePath[256];
-            CopyToBuffer(texturePath, sizeof(texturePath), path);
-            if (ImGui::InputText("Texture path", texturePath, sizeof(texturePath))) {
-                if (ResourceManager::IsInitialized() && texturePath[0] != '\0') {
-                    sprite->Texture = ResourceManager::LoadTexture(texturePath);
+            const std::string textureBefore = CaptureScene();
+            if (AssetPathField::Draw("Texture path", path, AssetPathKind::Texture)) {
+                if (ResourceManager::IsInitialized() && !path.empty()) {
+                    sprite->Texture = ResourceManager::LoadTexture(path);
                 } else {
                     sprite->Texture = {};
                 }
+                CommitEdit("Assign Texture", textureBefore);
             }
-            TrackItem("Edit Texture Path", clickBefore);
 
             if (sprite->Texture.IsValid()) {
                 const float previewMax = 120.0f * m_UiScale;
@@ -702,21 +721,6 @@ void SceneHierarchyPanel::DrawInspector() {
                 ImGui::TextDisabled("No image assigned.");
             }
 
-            // 從 Assets 面板拖曳貼圖到這裡(或下面的預覽區)即可指派。
-            ImGui::Button("Drop texture here / preview");
-            if (ImGui::BeginDragDropTarget()) {
-                if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(
-                        AssetBrowserPanel::kAssetPathPayload)) {
-                    const char* dropped = static_cast<const char*>(payload->Data);
-                    if (ResourceManager::IsInitialized() && dropped[0] != '\0') {
-                        const std::string before = CaptureScene();
-                        sprite->Texture = ResourceManager::LoadTexture(dropped);
-                        CommitEdit("Assign Texture", before);
-                    }
-                }
-                ImGui::EndDragDropTarget();
-            }
-
             if (ImGui::Button("Remove##Sprite")) {
                 const std::string before = CaptureScene();
                 m_Selected.RemoveComponent<SpriteRenderer>();
@@ -732,14 +736,75 @@ void SceneHierarchyPanel::DrawInspector() {
             } else {
                 const int clipIndex = std::clamp(
                     animator->CurrentClip, 0, static_cast<int>(animator->Clips.size()) - 1);
-                const AnimationClip& clip = animator->Clips[clipIndex];
-                ImGui::Text("Current clip: %s", clip.Name.c_str());
+                std::vector<const char*> clipNames;
+                clipNames.reserve(animator->Clips.size());
+                for (const AnimationClip& entry : animator->Clips) {
+                    clipNames.push_back(entry.Name.c_str());
+                }
+                int selectedClip = clipIndex;
+                if (ImGui::Combo("Preview clip", &selectedClip, clipNames.data(),
+                                 static_cast<int>(clipNames.size()))) {
+                    const std::string before = CaptureScene();
+                    animator->CurrentClip = selectedClip;
+                    animator->CurrentFrame =
+                        animator->Clips[static_cast<std::size_t>(selectedClip)].FirstFrame;
+                    animator->Time = 0.0f;
+                    if (const auto* sprite = registry.try_get<SpriteRenderer>(
+                            m_Selected.GetHandle())) {
+                        AnimationSystem::ApplyFrame(*sprite, *animator);
+                    }
+                    CommitEdit("Select Preview Clip", before);
+                }
+                const AnimationClip& active =
+                    animator->Clips[static_cast<std::size_t>(std::clamp(
+                        animator->CurrentClip, 0, static_cast<int>(animator->Clips.size()) - 1))];
+                ImGui::Text("Current clip: %s", active.Name.c_str());
                 ImGui::TextDisabled("%d clip(s) | frames %d-%d | %.1f FPS | %s",
                                     static_cast<int>(animator->Clips.size()),
-                                    clip.FirstFrame,
-                                    clip.FirstFrame + std::max(1, clip.FrameCount) - 1,
-                                    clip.FramesPerSecond,
+                                    active.FirstFrame,
+                                    active.FirstFrame + std::max(1, active.FrameCount) - 1,
+                                    active.FramesPerSecond,
                                     animator->Playing ? "playing" : "paused");
+                ImGui::TextDisabled("%d event(s) | %d transition(s)",
+                                    static_cast<int>(active.Events.size()),
+                                    static_cast<int>(animator->Transitions.size()));
+                if (ImGui::Button(animator->Playing ? "Pause##Animator" : "Play##Animator")) {
+                    const std::string before = CaptureScene();
+                    animator->Playing = !animator->Playing;
+                    CommitEdit("Toggle Animator Preview", before);
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("< Frame##Animator")) {
+                    const std::string before = CaptureScene();
+                    const int first = active.FirstFrame;
+                    const int last = active.FirstFrame + std::max(1, active.FrameCount) - 1;
+                    animator->CurrentFrame = std::max(first, animator->CurrentFrame - 1);
+                    if (animator->CurrentFrame > last) {
+                        animator->CurrentFrame = last;
+                    }
+                    animator->Time = 0.0f;
+                    if (const auto* sprite = registry.try_get<SpriteRenderer>(
+                            m_Selected.GetHandle())) {
+                        AnimationSystem::ApplyFrame(*sprite, *animator);
+                    }
+                    CommitEdit("Step Animator Frame", before);
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("Frame >##Animator")) {
+                    const std::string before = CaptureScene();
+                    const int first = active.FirstFrame;
+                    const int last = active.FirstFrame + std::max(1, active.FrameCount) - 1;
+                    animator->CurrentFrame = std::min(last, animator->CurrentFrame + 1);
+                    if (animator->CurrentFrame < first) {
+                        animator->CurrentFrame = first;
+                    }
+                    animator->Time = 0.0f;
+                    if (const auto* sprite = registry.try_get<SpriteRenderer>(
+                            m_Selected.GetHandle())) {
+                        AnimationSystem::ApplyFrame(*sprite, *animator);
+                    }
+                    CommitEdit("Step Animator Frame", before);
+                }
             }
             if (ImGui::Button("Open Animation Editor")) {
                 if (m_OnOpenAnimationEditor) {
@@ -814,13 +879,13 @@ void SceneHierarchyPanel::DrawInspector() {
 
     if (auto* script = registry.try_get<ScriptComponent>(m_Selected.GetHandle())) {
         if (ImGui::CollapsingHeader("Script", ImGuiTreeNodeFlags_DefaultOpen)) {
-            char scriptPath[256];
-            CopyToBuffer(scriptPath, sizeof(scriptPath), script->ScriptPath);
-            if (ImGui::InputText("Path", scriptPath, sizeof(scriptPath))) {
+            std::string scriptPath = script->ScriptPath;
+            const std::string scriptBefore = CaptureScene();
+            if (AssetPathField::Draw("Script path", scriptPath, AssetPathKind::Script)) {
                 script->ScriptPath = scriptPath;
                 script->Started = false;
+                CommitEdit("Edit Script Path", scriptBefore);
             }
-            TrackItem("Edit Script Path", clickBefore);
             ImGui::Text("State: %s", script->Started ? "running" : "pending");
             if (ImGui::Button("Remove##Script")) {
                 const std::string before = CaptureScene();
@@ -832,29 +897,33 @@ void SceneHierarchyPanel::DrawInspector() {
 
     if (auto* audio = registry.try_get<AudioSource>(m_Selected.GetHandle())) {
         if (ImGui::CollapsingHeader("AudioSource", ImGuiTreeNodeFlags_DefaultOpen)) {
-            char clipPath[256];
-            CopyToBuffer(clipPath, sizeof(clipPath), audio->ClipPath);
-            if (ImGui::InputText("Clip path", clipPath, sizeof(clipPath))) {
+            std::string clipPath = audio->ClipPath;
+            const std::string audioBefore = CaptureScene();
+            if (AssetPathField::Draw("Clip path", clipPath, AssetPathKind::Audio)) {
                 audio->ClipPath = clipPath;
+                CommitEdit("Edit Audio Clip Path", audioBefore);
             }
-            TrackItem("Edit Audio Clip Path", clickBefore);
             ImGui::DragFloat("Volume", &audio->Volume, 0.01f, 0.0f, 4.0f);
             TrackItem("Edit Audio Volume", clickBefore);
             ImGui::Checkbox("Loop", &audio->Loop);
             TrackItem("Edit Audio Loop", clickBefore);
             ImGui::Checkbox("Play on awake", &audio->PlayOnAwake);
             TrackItem("Edit Audio Play On Awake", clickBefore);
+            const bool playing = AudioSystem::IsSourcePlaying(*m_Scene, m_Selected);
             ImGui::Text("State: %s | runtime id: %u",
-                        audio->Started ? "playing" : "idle", audio->RuntimeSoundID);
+                        playing ? "playing" : (audio->Started ? "paused/stopped" : "idle"),
+                        audio->RuntimeSoundID);
             if (ImGui::Button("Preview Sound")) {
-                if (AudioEngine::IsInitialized()) {
-                    AudioEngine::PlaySound(audio->ClipPath, audio->Volume, false);
-                }
+                AudioSystem::PlaySource(*m_Scene, m_Selected);
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Stop")) {
+                AudioSystem::StopSource(*m_Scene, m_Selected);
             }
             ImGui::SameLine();
             if (ImGui::Button("Remove##AudioSource")) {
                 const std::string before = CaptureScene();
-                AudioEngine::StopSound(SoundHandle{audio->RuntimeSoundID});
+                AudioSystem::StopSource(*m_Scene, m_Selected);
                 m_Selected.RemoveComponent<AudioSource>();
                 CommitEdit("Remove Component: AudioSource", before);
             }
@@ -886,6 +955,102 @@ void SceneHierarchyPanel::DrawInspector() {
                 PhysicsSystem::DestroyBody(tilemap->RuntimeBody);
                 m_Selected.RemoveComponent<Tilemap>();
                 CommitEdit("Remove Component: Tilemap", before);
+            }
+        }
+    }
+
+    if (auto* canvas = registry.try_get<Canvas>(m_Selected.GetHandle())) {
+        if (ImGui::CollapsingHeader("Canvas", ImGuiTreeNodeFlags_DefaultOpen)) {
+            ImGui::DragFloat("Reference width", &canvas->ReferenceWidth, 1.0f, 1.0f, 8192.0f);
+            TrackItem("Edit Canvas Width", clickBefore);
+            ImGui::DragFloat("Reference height", &canvas->ReferenceHeight, 1.0f, 1.0f, 8192.0f);
+            TrackItem("Edit Canvas Height", clickBefore);
+            ImGui::TextDisabled("Children use top-left pixel positions.");
+            if (ImGui::Button("Remove##Canvas")) {
+                const std::string before = CaptureScene();
+                m_Selected.RemoveComponent<Canvas>();
+                CommitEdit("Remove Component: Canvas", before);
+            }
+        }
+    }
+
+    if (auto* rect = registry.try_get<UIRect>(m_Selected.GetHandle())) {
+        if (ImGui::CollapsingHeader("UIRect", ImGuiTreeNodeFlags_DefaultOpen)) {
+            ImGui::DragFloat2("Size", &rect->Size.x, 1.0f, 0.0f, 8192.0f);
+            TrackItem("Edit UIRect Size", clickBefore);
+            ImGui::ColorEdit4("Color", &rect->Color.x);
+            TrackItem("Edit UIRect Color", clickBefore);
+            if (ImGui::Button("Remove##UIRect")) {
+                const std::string before = CaptureScene();
+                m_Selected.RemoveComponent<UIRect>();
+                CommitEdit("Remove Component: UIRect", before);
+            }
+        }
+    }
+
+    if (auto* text = registry.try_get<TextComponent>(m_Selected.GetHandle())) {
+        if (ImGui::CollapsingHeader("TextComponent", ImGuiTreeNodeFlags_DefaultOpen)) {
+            char textBuffer[512];
+            CopyToBuffer(textBuffer, sizeof(textBuffer), text->Text);
+            if (ImGui::InputText("Text", textBuffer, sizeof(textBuffer))) {
+                text->Text = textBuffer;
+            }
+            TrackItem("Edit Text", clickBefore);
+            std::string fontPath = text->FontPath;
+            const std::string fontBefore = CaptureScene();
+            if (AssetPathField::Draw("Font path", fontPath, AssetPathKind::Font)) {
+                text->FontPath = fontPath;
+                CommitEdit("Edit Font Path", fontBefore);
+            }
+            ImGui::DragFloat("Font size", &text->FontSize, 0.01f, 0.01f, 512.0f);
+            TrackItem("Edit Font Size", clickBefore);
+            ImGui::ColorEdit4("Text color", &text->Color.x);
+            TrackItem("Edit Text Color", clickBefore);
+            const char* alignments[] = {"Left", "Center", "Right"};
+            int alignment = std::clamp(text->Alignment, 0, 2);
+            if (ImGui::Combo("Alignment", &alignment, alignments, 3)) {
+                text->Alignment = alignment;
+            }
+            TrackItem("Edit Text Alignment", clickBefore);
+            ImGui::TextDisabled("World text uses world units; Canvas child uses pixels.");
+            if (ImGui::Button("Remove##TextComponent")) {
+                const std::string before = CaptureScene();
+                m_Selected.RemoveComponent<TextComponent>();
+                CommitEdit("Remove Component: TextComponent", before);
+            }
+        }
+    }
+
+    if (auto* button = registry.try_get<UIButton>(m_Selected.GetHandle())) {
+        if (ImGui::CollapsingHeader("UIButton", ImGuiTreeNodeFlags_DefaultOpen)) {
+            char label[256];
+            CopyToBuffer(label, sizeof(label), button->Label);
+            if (ImGui::InputText("Label", label, sizeof(label))) {
+                button->Label = label;
+            }
+            TrackItem("Edit Button Label", clickBefore);
+            ImGui::DragFloat2("Button size", &button->Size.x, 1.0f, 0.0f, 8192.0f);
+            TrackItem("Edit Button Size", clickBefore);
+            ImGui::DragFloat("Font size", &button->FontSize, 0.5f, 1.0f, 256.0f);
+            TrackItem("Edit Button Font Size", clickBefore);
+            ImGui::ColorEdit4("Normal color", &button->NormalColor.x);
+            TrackItem("Edit Button Normal Color", clickBefore);
+            ImGui::ColorEdit4("Hover color", &button->HoverColor.x);
+            TrackItem("Edit Button Hover Color", clickBefore);
+            ImGui::ColorEdit4("Pressed color", &button->PressedColor.x);
+            TrackItem("Edit Button Pressed Color", clickBefore);
+            ImGui::ColorEdit4("Text color", &button->TextColor.x);
+            TrackItem("Edit Button Text Color", clickBefore);
+            ImGui::Checkbox("Interactable", &button->Interactable);
+            TrackItem("Edit Button Interactable", clickBefore);
+            ImGui::Text("Runtime: %s%s | clicks: %d",
+                        button->Hovered ? "hover " : "",
+                        button->Pressed ? "pressed" : (button->Hovered ? "" : "idle"),
+                        button->ClickCount);
+            if (ImGui::Button("Remove##UIButton")) {
+                const std::string before = CaptureScene();
+                m_Selected.RemoveComponent<UIButton>();
+                CommitEdit("Remove Component: UIButton", before);
             }
         }
     }

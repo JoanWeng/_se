@@ -112,6 +112,12 @@ struct PrefabInstance {
     std::string PrefabPath;
 };
 
+// 動畫事件:Frame 為相對於 Clip.FirstFrame 的偏移;抵達該影格時派發給 Lua。
+struct AnimationEvent {
+    int Frame = 0;
+    std::string Name{"event"};
+};
+
 // Animator 的單一動畫片段;Frame 以 SpriteRenderer 的 spritesheet 全域索引表示。
 struct AnimationClip {
     std::string Name{"Idle"};
@@ -119,6 +125,14 @@ struct AnimationClip {
     int FrameCount = 1;
     float FramesPerSecond = 8.0f;
     bool Loop = true;
+    std::vector<AnimationEvent> Events;
+};
+
+// 簡易動畫狀態機轉移:Trigger 為空字串代表目前片段播放完畢時自動轉移。
+struct AnimationTransition {
+    std::string FromClip{"*"};
+    std::string ToClip;
+    std::string Trigger;
 };
 
 // 依時間推進 CurrentFrame,AnimationSystem 會同步寫回 SpriteRenderer.TexCoords。
@@ -128,6 +142,9 @@ struct Animator {
     int CurrentFrame = 0;
     float Time = 0.0f;
     bool Playing = true;
+    std::vector<AnimationTransition> Transitions;
+    // 執行期佇列觸發(不序列化),由 AnimationSystem 每幀消費。
+    std::vector<std::string> QueuedTriggers;
 };
 
 // AudioSource:進入 Play 時依設定播放音效;RuntimeSoundID 不參與序列化。
@@ -144,6 +161,47 @@ struct AudioSource {
 struct AudioListener {
     bool Primary = true;
     float Volume = 1.0f;
+};
+
+// ---- M29: 文字與 HUD / UI ----
+
+// Canvas:定義參考解析度;其子孫的 Transform.Position 以 Canvas 左上角為原點的像素計。
+struct Canvas {
+    float ReferenceWidth = 1280.0f;
+    float ReferenceHeight = 720.0f;
+};
+
+// 純色 UI 矩形,大小以 Canvas 參考像素計(套用 Transform.Scale)。
+struct UIRect {
+    glm::vec2 Size{200.0f, 60.0f};
+    glm::vec4 Color{0.2f, 0.25f, 0.35f, 1.0f};
+};
+
+// TextComponent:世界文字(FontSize 為世界單位)或 Canvas HUD 文字(FontSize 為像素)。
+// Alignment:0 = 左對齊、1 = 置中、2 = 右對齊(以 Transform 的 X 為基準)。
+struct TextComponent {
+    std::string Text{"Text"};
+    std::string FontPath{"fonts/DejaVuSans.ttf"};
+    float FontSize = 0.35f;
+    glm::vec4 Color{1.0f, 1.0f, 1.0f, 1.0f};
+    int Alignment = 0;
+};
+
+// 簡易可按鈕:UISystem 依滑鼠位置更新 Hover/Pressed/Clicked,並在 Canvas 上繪製。
+struct UIButton {
+    std::string Label{"Button"};
+    glm::vec2 Size{220.0f, 64.0f};
+    float FontSize = 28.0f;
+    glm::vec4 NormalColor{0.20f, 0.30f, 0.50f, 1.0f};
+    glm::vec4 HoverColor{0.30f, 0.45f, 0.70f, 1.0f};
+    glm::vec4 PressedColor{0.14f, 0.22f, 0.38f, 1.0f};
+    glm::vec4 TextColor{1.0f, 1.0f, 1.0f, 1.0f};
+    bool Interactable = true;
+    // 執行期狀態(不序列化)。
+    bool Hovered = false;
+    bool Pressed = false;
+    bool Clicked = false;
+    int ClickCount = 0;
 };
 
 // Tilemap:寬高以格數計,Tiles 為 row-major 的圖磚索引(-1 表示空白)。

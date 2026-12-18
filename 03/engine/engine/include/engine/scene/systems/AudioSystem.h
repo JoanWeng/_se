@@ -1,6 +1,7 @@
 #pragma once
 
 #include <engine/Types.h>
+#include <engine/scene/Entity.h>
 
 namespace engine {
 
@@ -17,6 +18,12 @@ public:
 
     // 目前由 AudioSystem 持有且仍有效的來源數量。
     static u32 GetActiveSourceCount(const Scene& scene);
+
+    // M30:單一 AudioSource 的執行期控制(PlayOnAwake 之外也可由 Lua 觸發)。
+    static bool PlaySource(Scene& scene, Entity entity);
+    static void StopSource(Scene& scene, Entity entity);
+    static bool SetSourceVolume(Scene& scene, Entity entity, float volume);
+    static bool IsSourcePlaying(const Scene& scene, Entity entity);
 };
 
 } // namespace engine
